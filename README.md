@@ -67,26 +67,39 @@ Compile and run:
 ./omc < hello.om > hello && chmod +x hello && ./hello
 ```
 
-Cross-compile for another OS/CPU from any host by setting the first line of your `.om` file (or passing `--target <name>`):
+Cross-compile for another OS/CPU or IR backend from any host by setting the first line of your `.om` file (or passing `--target <name>` / `--rv64`):
 
 | Target | Output |
 |---|---|
 | `a64linux` | Static AArch64 Linux ELF64 |
 | `x86linux` | Static x86-64 Linux ELF64 |
 | `a64macos` | Apple Silicon arm64 Mach-O (ad-hoc signed) |
+| `wasm` | WebAssembly (MVP) binary module |
+| `spirv` | Khronos SPIR-V binary |
+| `--rv64` | Static RISC-V 64 Linux ELF64 |
 
-## Cold Bootstrap From the 408-Byte Seed
+### Diagnostics, Receipts & Infix Mode
 
-On Linux AArch64, `sh seed/omega-from-seed.sh` walks the entire chain starting from `seed/rung0/seed0.hex` using only POSIX `sh` and `printf` (`seed/rung0/load0.sh`):
+By default, `omc` prints compact numeric errors (e.g. `omc: line 4: error 3`; see [`seed/omc/error-codes.reg`](seed/omc/error-codes.reg)). Set environment variables for richer output:
 
-1. `seed0.hex` -> `seed0.bin` (408 bytes)
-2. `hex1.hex` -> `hex1.bin` (776 bytes)
-3. `asm2.hex1` -> `asm2.bin` (2,464 bytes)
-4. `table.s2` + `table3.s2` + `table4.s2` + `om4.s` -> `om4.bin` (16,200 bytes)
-5. `omc.om` -> `stage1`, then self-rebuilds into a bit-exact fixpoint
-6. Composes the unified compiler (`seed/omc/uni/omc-uni.units`) into `seed/out/omc`
+- `OMC_DIAGNOSTICS=1` — human-readable error message and the offending token (`tok=...`)
+- `OMC_DIAGNOSTICS=2` — structured diagnostic line with `line`, `col`, `span`, and input/compiler SHA-256 digests
+- `OMC_RECEIPT=1` — cryptographic build receipt (`program_id`, input/output SHA-256, effect summary)
 
-To also cross-compile `seed/out/omc-x86_64` and `seed/out/omc-macos` from that cold build:
+```sh
+OMC_DIAGNOSTICS=1 ./omc < hello.om > hello
+```
+
+If you prefer infix expressions over prefix Omegese, pass `--mode omi`.
+
+## Cold Bootstrap From the Minimal Seed
+
+On Linux AArch64 or Linux x86-64, `sh seed/omega-from-seed.sh` walks the entire cold-start chain using only POSIX `sh` and `printf` (`seed/rung0/load0.sh`):
+
+- **Linux AArch64** (`seed/rung0/seed0.hex`, 408 bytes) → `hex1` (776 B) → `asm2` (2,464 B) → `om4` (16,200 B) → `omc` bit-exact fixpoint → unified `seed/out/omc`
+- **Linux x86-64** (`seed/substrate/m2_multi_isa/seed0_x86_64.hex`, 328 bytes) → `hex1_x86_64` (888 B) → `asm2_x86_64` (2,134 B) → `om4_x86_64` (15,950 B) → `stage2 == stage3` fixpoint → unified `uni_stage1 == uni_stage2` fixpoint → `seed/out/omc-x86_64`
+
+To build and cross-compile all three host binaries (`seed/out/omc`, `seed/out/omc-x86_64`, and `seed/out/omc-macos`) from either Linux host:
 
 ```sh
 sh seed/build-hosts.sh
