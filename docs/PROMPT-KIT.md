@@ -1,8 +1,6 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (c) 2026 Drake Stapleton <drake@aienos.com> -->
-# Omega 1.6 Agent Prompt Kit
-
-> **Standalone `omega-compiler` note:** This prompt kit is mirrored from the full [`drakestapleton/omega-mv`](https://github.com/drakestapleton/omega-mv) monorepo. In this slim standalone repository, cold bootstrap (`sh seed/omega-from-seed.sh`, `sh seed/build-hosts.sh`), custom `.om` programs with contracts, `OMC_DIAGNOSTICS=1|2`, and cross-compilation run directly. Prompts that reference monorepo-only paths (`si/harness/examples/*`, `si/seed-challenge/*`, `seed/net/*`, `bench/*`, `docs/evidence/*`, or `seed/out/*.sha256`) require cloning `omega-mv` (or downloading the release tarball).
+# Omega 1.7 Agent Prompt Kit
 
 Copy any prompt below into Codex, Claude Code, Gemini, Cursor, or any terminal coding agent. No plugins or custom setup are required. Each prompt tells the agent what to run, what to verify, and what proof to hand back so you never have to guess whether a result is real.
 
@@ -11,7 +9,7 @@ Copy any prompt below into Codex, Claude Code, Gemini, Cursor, or any terminal c
 - **Ask for receipts, not claims.** Every prompt below asks for exact commands, exit codes, and SHA-256 digests.
 - **Keep hardware scope separate.** Host CPU tests prove CPU behavior only (`HOST_VERIFIED`). GPU hardware tests require a real GPU and report `NOT_RUN` when no GPU is present.
 - **Stay in Pure Omega.** First-party Omega programs use `.om` and `seed/out/omc` (`omc-macos` on Apple Silicon, `omc-x86_64` on x86-64 Linux). No C compiler, CUDA, ROCm, or Python scaffolding is needed to build Omega code.
-- **Check your compiler digest first.** Compare against `seed/out/omc.sha256` (`7d9c97cb498b24b85a16c4a3bf5e335a39d9e123d4e0f2d6353b5b1ec047b19e`), `seed/out/omc-macos.sha256` (`0d4691d277f6883a0b16d588a8408d153e53b1f763df1d852dfc5d5c9ae016c4`), or `seed/out/omc-x86_64.sha256` (`a3af1fb6656b6653a81adce457d509b43318770600c21bb42accc6d5e12e67a4`).
+- **Check your compiler digest first.** Compare against `seed/out/omc.sha256` (`8f2411772d7bb7a6ccdc7b18dce64f9c65a1cfa8d20a9e6d1f0be2b7ba00ee4c`), `seed/out/omc-macos.sha256` (`e1049e7a5e3c5ae88cdc25e93c3a256db1ddc195f92ae13d0fd891937ac8e368`), or `seed/out/omc-x86_64.sha256` (`c2db71f522477acf74676f40faa5de0cbe5685d1ae04f320242001545368445b`).
 
 ## Prompt index
 
@@ -42,7 +40,7 @@ Copy any prompt below into Codex, Claude Code, Gemini, Cursor, or any terminal c
 **Platforms:** Apple Silicon macOS, AArch64 Linux, x86-64 Linux / WSL 2.
 
 ```text
-Use the Omega 1.6.0 source folder, or clone https://github.com/drakestapleton/omega-mv.git at tag v1.6.0 into ./omega-mv.
+Use the Omega 1.7.1 source folder, or clone https://github.com/drakestapleton/omega-mv.git at tag v1.7.1 into ./omega-mv.
 
 1. Detect my OS and CPU architecture and pick the right compiler:
    - Apple Silicon macOS: seed/out/omc-macos (check seed/out/omc-macos.sha256, prepend `target a64macos`)
@@ -348,7 +346,7 @@ Run the Pure-OM-2 release governance gate and prepare a verified Omega 1.6.0 rel
 
 1. Read `si/release/CURRENT.tsv` and `si/release/release_gate.om`.
 2. Run `sh si/release/test_release_gate.sh` and confirm `RELEASE_GOVERNANCE_SELFTEST PASS positive=1 mutants=5/5`.
-3. Run `sha256sum -c seed/out/omc.sha256 si/release-1.6/SHA256SUMS.txt && (cd seed/out && sha256sum -c omc-macos.sha256 omc-x86_64.sha256)`.
+3. Run `sha256sum -c seed/out/omc.sha256 si/release-1.7/SHA256SUMS.txt && (cd seed/out && sha256sum -c omc-macos.sha256 omc-x86_64.sha256)`.
 4. Confirm `.gitlab-ci.yml` keeps `release-governance-gate` blocking on `main`, `feat/*`, `ci/submit-*`, merge requests, and `v*.*.*` tags, and wires `gitlab-release` on `v*` tags after all 3 blocking jobs pass.
 5. Report exact gate output, negative controls killed, and clean diff status.
 ```
