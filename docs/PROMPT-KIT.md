@@ -2,6 +2,8 @@
 <!-- Copyright (c) 2026 Drake Stapleton <drake@aienos.com> -->
 # Omega 1.7 Agent Prompt Kit
 
+> **Standalone `omega-compiler` note:** This prompt kit is mirrored from the full [`drakestapleton/omega-mv`](https://github.com/drakestapleton/omega-mv) monorepo. In this slim standalone repository, cold bootstrap (`sh seed/omega-from-seed.sh`, `sh seed/build-hosts.sh`), custom `.om` programs with contracts, `OMC_DIAGNOSTICS=1|2`, and cross-compilation run directly. Prompts that reference monorepo-only paths (`si/harness/examples/*`, `si/seed-challenge/*`, `seed/net/*`, `bench/*`, `docs/evidence/*`, or `seed/out/*.sha256`) require cloning `omega-mv` (or downloading the release tarball).
+
 Copy any prompt below into Codex, Claude Code, Gemini, Cursor, or any terminal coding agent. No plugins or custom setup are required. Each prompt tells the agent what to run, what to verify, and what proof to hand back so you never have to guess whether a result is real.
 
 ## How to get honest results from any agent
