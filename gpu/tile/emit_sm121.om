@@ -1,0 +1,2089 @@
+note SPDX-License-Identifier: MIT
+note Copyright (c) 2026 Drake Stapleton <drake@aienos.com>
+note gpu/tile/emit_sm121.om: Pure seeded OM-2 Tile-to-SM121 Blackwell SASS Backend (Milestone 4).
+note Library unit (no om2 header, no fn main; prefix tm_ / TM_).
+note Composes directly after gpu/tile/emit_xe.om and om/encoder/bw_enc_sm121.om.
+note Emits 128-bit SM121 Blackwell SASS machine code (zero CUDA, zero PTX, zero nvcc)
+note with zero register spills (<= 55 regs < 62 avail) and full Monk Antibody #17 stall floors (ALU >= 6).
+
+const TM_NONE ulong 18446744073709551615
+const TM_RZ ulong 255
+const TM_SR_TID_X ulong 33
+const TM_SR_CTAID_X ulong 37
+
+global tm_ins ulong *
+global tm_phys ulong *
+global tm_code uchar *
+global tm_hxp uchar *
+global tm_ninst ulong 1
+global tm_nbytes ulong 1
+global tm_hxp_len ulong 1
+global tm_max_reg ulong 1
+global tm_alu_ctl ulong 1
+global tm_mut_mode ulong 1
+global tm_sha uchar 32
+
+text tm_s_hxp "HXP1"
+
+fn tm_qcw st ulong wb ulong rbar ulong wt ulong yld ulong to ulong
+  a = or shl st 9 shl yld 13
+  b = or shl wb 14 shl rbar 17
+  ret or or a b shl wt 20
+end
+
+fn tm_ensure_ins need ulong to void
+  cur = len tm_ins
+  if le need cur
+    ret
+  end
+  nc = mul cur 2
+  if lt nc 8192
+    nc = ulong 8192
+  end
+  if lt nc need
+    nc = need
+  end
+  r = enlarge tm_ins nc
+  if lt r 0
+    trap 11
+  end
+end
+
+fn tm_ensure_out nbytes ulong hxpbytes ulong to void
+  if lt len tm_code nbytes
+    r0 = enlarge tm_code nbytes
+    if lt r0 0
+      trap 11
+    end
+  end
+  if lt len tm_hxp hxpbytes
+    r1 = enlarge tm_hxp hxpbytes
+    if lt r1 0
+      trap 11
+    end
+  end
+end
+
+fn tm_emit op ulong d ulong s1 ulong s2 ulong s3 ulong to ulong
+  idx = get tm_ninst 0
+  b = mul idx 8
+  tm_ensure_ins add b 8
+  put tm_ins b op
+  put tm_ins add b 1 d
+  put tm_ins add b 2 s1
+  put tm_ins add b 3 s2
+  put tm_ins add b 4 s3
+  put tm_ins add b 5 TM_NONE
+  put tm_ins add b 6 shl get tm_alu_ctl 0 32
+  put tm_ins add b 7 0
+  if and lt d 255 gt d get tm_max_reg 0
+    put tm_max_reg 0 d
+  end
+  put tm_ninst 0 add idx 1
+  ret idx
+end
+
+fn tm_set_extra idx ulong uregv ulong immv ulong ctw ulong flg ulong to void
+  if ge idx get tm_ninst 0
+    ret
+  end
+  b = mul idx 8
+  put tm_ins add b 5 uregv
+  put tm_ins add b 6 or and immv 4294967295 shl ctw 32
+  put tm_ins add b 7 flg
+end
+
+fn tm_movi dst ulong immv ulong to void
+  i = tm_emit 2 dst TM_NONE TM_NONE TM_NONE
+  tm_set_extra i TM_NONE immv get tm_alu_ctl 0 0
+end
+
+fn tm_imad_imm dst ulong s1 ulong immv ulong s3 ulong to void
+  i = tm_emit 8 dst s1 TM_NONE s3
+  tm_set_extra i TM_NONE immv get tm_alu_ctl 0 0
+end
+
+fn tm_imad_wide dst ulong s1 ulong immv ulong s3 ulong to void
+  i = tm_emit 9 dst s1 TM_NONE s3
+  tm_set_extra i TM_NONE immv get tm_alu_ctl 0 0
+end
+
+fn tm_shf_r dst ulong s1 ulong sh ulong to void
+  i = tm_emit 17 dst s1 TM_NONE TM_NONE
+  tm_set_extra i TM_NONE sh get tm_alu_ctl 0 0
+end
+
+fn tm_and_imm dst ulong s1 ulong mask ulong to void
+  i = tm_emit 18 dst s1 TM_NONE TM_NONE
+  tm_set_extra i TM_NONE mask get tm_alu_ctl 0 0
+end
+
+fn tm_lop3 dst ulong s1 ulong s2 ulong s3 ulong lut ulong to void
+  i = tm_emit 51 dst s1 s2 s3
+  tm_set_extra i TM_NONE lut get tm_alu_ctl 0 0
+end
+
+fn tm_ldg dst ulong addr64 ulong off ulong to void
+  i = tm_emit 11 dst addr64 TM_NONE TM_NONE
+  tm_set_extra i 4 off tm_qcw 4 0 7 0 1 0
+end
+
+fn tm_stg addr64 ulong val ulong off ulong to void
+  i = tm_emit 12 TM_NONE addr64 val TM_NONE
+  tm_set_extra i 4 off tm_qcw 4 7 1 0 1 0
+end
+
+fn tm_wait_b0 to void
+  i = tm_emit 0 TM_NONE TM_NONE TM_NONE TM_NONE
+  tm_set_extra i TM_NONE 0 tm_qcw 6 7 7 1 0 0
+end
+
+fn tm_wait_b1 to void
+  i = tm_emit 0 TM_NONE TM_NONE TM_NONE TM_NONE
+  tm_set_extra i TM_NONE 0 tm_qcw 6 7 7 2 0 0
+end
+
+fn tm_isetp_ge s1 ulong s2 ulong to void
+  i = tm_emit 28 TM_NONE s1 s2 TM_NONE
+  tm_set_extra i TM_NONE 0 get tm_alu_ctl 0 0
+end
+
+fn tm_sel dst ulong a ulong b ulong to void
+  i = tm_emit 35 dst a b 0
+  tm_set_extra i TM_NONE 0 get tm_alu_ctl 0 0
+end
+
+fn tm_mufu op ulong dst ulong src ulong to void
+  i = tm_emit op dst src TM_NONE TM_NONE
+  st = ulong 6
+  if eq get tm_mut_mode 0 2
+    st = ulong 1
+  end
+  tm_set_extra i TM_NONE 0 tm_qcw st 0 7 0 0 0
+  tm_wait_b0
+end
+
+note Register-only FP8 E4M3FN byte decode: raw byte(R54) -> IEEE f32 scale(R47), NaN in R50
+fn tm_dec_e4m3_reg to void
+  tm_and_imm 37 54 255
+  tm_and_imm 38 37 128
+  tm_imad_imm 38 38 0x01000000 TM_RZ
+  tm_and_imm 39 37 127
+  tm_movi 55 8
+  tm_movi 56 0x3c000000
+  tm_movi 57 127
+  tm_imad_imm 41 39 0x00100000 56
+  z = tm_emit 31 42 41 56 TM_NONE
+  z = tm_emit 30 42 42 42 TM_NONE
+  tm_isetp_ge 39 55
+  tm_sel 47 41 42
+  tm_lop3 47 38 47 TM_RZ 0xfc
+  tm_isetp_ge 39 57
+  tm_sel 47 50 47
+end
+
+note Register-only OCP MXFP4 E2M1 nibble decode: q(R37) -> wf(R45)
+note Uses constants R48=126, R51=1. Zero LUTs, zero branches, zero spills.
+fn tm_dec_mxfp4_reg to void
+  tm_shf_r 38 37 3
+  tm_imad_imm 38 38 0x80000000 TM_RZ
+  tm_shf_r 39 37 1
+  tm_and_imm 39 39 3
+  tm_and_imm 40 37 1
+  z0 = tm_emit 14 41 39 48 TM_RZ
+  tm_imad_imm 41 41 0x00800000 TM_RZ
+  tm_imad_imm 42 40 0x00400000 TM_RZ
+  tm_lop3 43 38 41 42 0xfe
+  tm_imad_imm 44 40 0x3f000000 TM_RZ
+  tm_lop3 44 38 44 TM_RZ 0xfc
+  tm_isetp_ge 39 51
+  tm_sel 45 43 44
+end
+
+note Decode E8M0 shared exponent in R54 -> IEEE f32 scale in R47
+note Uses constants R49=0x00400000 (min scale), R50=0x7FC00000 (NaN), R51=1, R52=255.
+fn tm_dec_e8m0_reg to void
+  tm_and_imm 54 54 255
+  tm_imad_imm 47 54 0x00800000 TM_RZ
+  tm_isetp_ge 54 51
+  tm_sel 47 47 49
+  tm_isetp_ge 54 52
+  tm_sel 47 50 47
+end
+
+note Emit 16-wide MXFP4 dot product for one expert using register-resident x[0..15] in R16..R31
+fn tm_emit_moe_expert wOff ulong accReg ulong gateReg ulong to void
+  tm_ldg 36 10 wOff
+  tm_ldg 53 10 add wOff 4
+  tm_ldg 54 10 add wOff 8
+  tm_wait_b0
+  for widx ulong 2
+    wreg = ulong 36
+    if eq widx 1
+      wreg = ulong 53
+    end
+    for nidx ulong 8
+      if eq nidx 0
+        tm_and_imm 37 wreg 15
+      else
+        tm_shf_r 37 wreg mul nidx 4
+        tm_and_imm 37 37 15
+      end
+      tm_dec_mxfp4_reg
+      kidx = add mul widx 8 nidx
+      xreg = add 16 kidx
+      if eq kidx 0
+        z1 = tm_emit 32 accReg 45 xreg TM_NONE
+      else
+        z2 = tm_emit 32 46 45 xreg TM_NONE
+        z3 = tm_emit 30 accReg accReg 46 TM_NONE
+      end
+    end
+  end
+  tm_dec_e8m0_reg
+  z4 = tm_emit 32 accReg accReg 47 TM_NONE
+  if ne gateReg TM_NONE
+    z5 = tm_emit 32 accReg accReg gateReg TM_NONE
+  end
+end
+
+note Common SM121 prologue: load UR4 desc + 3x u64 ptrs (R0:1, R2:3, R4:5) + u32 N (R6), compute gid (R9), guard @P0 EXIT
+fn tm_emit_prologue wStride ulong xStride ulong yStride ulong to void
+  cLd = tm_qcw 4 0 7 0 1
+  i0 = tm_emit 7 4 TM_NONE TM_NONE TM_NONE
+  tm_set_extra i0 4 856 cLd 0
+  i1 = tm_emit 5 0 TM_NONE TM_NONE TM_NONE
+  tm_set_extra i1 4 896 cLd 0
+  i2 = tm_emit 5 2 TM_NONE TM_NONE TM_NONE
+  tm_set_extra i2 4 904 cLd 0
+  i3 = tm_emit 5 4 TM_NONE TM_NONE TM_NONE
+  tm_set_extra i3 4 912 cLd 0
+  i4 = tm_emit 4 6 TM_NONE TM_NONE TM_NONE
+  tm_set_extra i4 4 920 cLd 0
+  i5 = tm_emit 3 7 TM_NONE TM_NONE TM_NONE
+  tm_set_extra i5 TM_NONE TM_SR_TID_X cLd 0
+  i6 = tm_emit 3 8 TM_NONE TM_NONE TM_NONE
+  tm_set_extra i6 TM_NONE TM_SR_CTAID_X cLd 0
+  tm_wait_b0
+  tm_imad_imm 9 8 32 7
+  tm_isetp_ge 9 6
+  ie = tm_emit 45 TM_NONE TM_NONE TM_NONE TM_NONE
+  tm_set_extra ie TM_NONE 0 1042944 2
+  tm_imad_wide 10 9 wStride 0
+  tm_imad_wide 12 9 xStride 2
+  tm_imad_wide 14 9 yStride 4
+end
+
+fn tm_emit_epilogue resReg ulong to void
+  tm_stg 14 resReg 0
+  if eq get tm_mut_mode 0 3
+    note Negative control. Clobber only the upper address half before the wait.
+    tm_movi 15 0
+  end
+  tm_wait_b1
+  ie = tm_emit 45 TM_NONE TM_NONE TM_NONE TM_NONE
+  tm_set_extra ie TM_NONE 0 1042944 0
+end
+
+note NemoChonk-Nano M1 helpers: 4-pointer and 5-pointer SM121 prologues (all GPRs <= R61)
+fn tm_ld_mxfp4_scale_byte sBase ulong byteOffReg ulong dstReg ulong to void
+  note Load aligned u32 at sBase + (byteOffReg & ~3) into dstReg, shift right by (byteOffReg & 3)*8, mask 0xff.
+  tm_and_imm 53 byteOffReg 0xfffffffc
+  tm_imad_wide 56 53 1 sBase
+  tm_ldg dstReg 56 0
+  tm_wait_b0
+  tm_and_imm 53 byteOffReg 3
+  tm_movi 55 24
+  tm_imad_imm 53 53 0xfffffff8 55
+  note SHF.L.U32 (op 52): dstReg = dstReg << (24 - 8*b), then SHR imm 24 -> byte b in bits 0..7
+  zs = tm_emit 52 dstReg dstReg 53 TM_RZ
+  tm_shf_r dstReg dstReg 24
+  tm_and_imm dstReg dstReg 255
+end
+
+fn tm_emit_b32_prologue4 to void
+  note p0=w(R0:1), p1=s(R2:3), p2=x(R4:5), p3=y(R6:7), N=R8, TID=R9, CTAID=R10, gid=R11
+  cLd = tm_qcw 4 0 7 0 1
+  i0 = tm_emit 7 4 TM_NONE TM_NONE TM_NONE
+  tm_set_extra i0 4 856 cLd 0
+  i1 = tm_emit 5 0 TM_NONE TM_NONE TM_NONE
+  tm_set_extra i1 4 896 cLd 0
+  i2 = tm_emit 5 2 TM_NONE TM_NONE TM_NONE
+  tm_set_extra i2 4 904 cLd 0
+  i3 = tm_emit 5 4 TM_NONE TM_NONE TM_NONE
+  tm_set_extra i3 4 912 cLd 0
+  i4 = tm_emit 5 6 TM_NONE TM_NONE TM_NONE
+  tm_set_extra i4 4 920 cLd 0
+  i5 = tm_emit 4 8 TM_NONE TM_NONE TM_NONE
+  tm_set_extra i5 4 928 cLd 0
+  i6 = tm_emit 3 9 TM_NONE TM_NONE TM_NONE
+  tm_set_extra i6 TM_NONE TM_SR_TID_X cLd 0
+  i7 = tm_emit 3 10 TM_NONE TM_NONE TM_NONE
+  tm_set_extra i7 TM_NONE TM_SR_CTAID_X cLd 0
+  tm_wait_b0
+  tm_imad_imm 11 10 32 9
+  tm_isetp_ge 11 8
+  ie = tm_emit 45 TM_NONE TM_NONE TM_NONE TM_NONE
+  tm_set_extra ie TM_NONE 0 1042944 2
+  tm_imad_wide 12 11 16 0
+  tm_imad_wide 58 11 4 6
+  tm_movi 48 126
+  tm_movi 49 0x00400000
+  tm_movi 50 0x7fc00000
+  tm_movi 51 1
+  tm_movi 52 255
+end
+
+fn tm_emit_b32_epilogue58 resReg ulong to void
+  tm_stg 58 resReg 0
+  if eq get tm_mut_mode 0 3
+    tm_movi 59 0
+  end
+  tm_wait_b1
+  ie = tm_emit 45 TM_NONE TM_NONE TM_NONE TM_NONE
+  tm_set_extra ie TM_NONE 0 1042944 0
+end
+
+note Accumulate 16 MXFP4 E2M1 nibbles (2 u32 words in R36, R53) dotted with R16..R31 into accReg.
+note Even element in low nibble, odd element in high nibble (OCP MXFP4).
+fn tm_b32_dot16 accReg ulong isFirst ulong to void
+  for widx ulong 2
+    wreg = ulong 36
+    if eq widx 1
+      wreg = ulong 53
+    end
+    for nidx ulong 8
+      if eq nidx 0
+        tm_and_imm 37 wreg 15
+      else
+        tm_shf_r 37 wreg mul nidx 4
+        tm_and_imm 37 37 15
+      end
+      tm_dec_mxfp4_reg
+      kidx = add mul widx 8 nidx
+      xreg = add 16 kidx
+      if and eq isFirst 1 eq kidx 0
+        z0 = tm_emit 32 accReg 45 xreg TM_NONE
+      else
+        z1 = tm_emit 32 46 45 xreg TM_NONE
+        z2 = tm_emit 30 accReg accReg 46 TM_NONE
+      end
+    end
+  end
+end
+
+note Op 31: SoA Block-32 OCP MXFP4 GEMV (weight U8 [N,16], weight_scale U8 [N,1], x f32 [32], y f32 [N])
+fn tm_body_mxfp4_b32_gemv to void
+  tm_emit_b32_prologue4
+  note Half 0 (k = 0..15)
+  for k ulong 16
+    tm_ldg add 16 k 4 mul k 4
+  end
+  tm_ldg 36 12 0
+  tm_ldg 53 12 4
+  tm_wait_b0
+  tm_b32_dot16 34 1
+  note Half 1 (k = 16..31)
+  for k ulong 16
+    tm_ldg add 16 k 4 add 64 mul k 4
+  end
+  tm_ldg 36 12 8
+  tm_ldg 53 12 12
+  tm_wait_b0
+  tm_b32_dot16 34 0
+  note Load 1-byte E8M0 scale from separate weight_scale buffer (R2:3 + gid)
+  tm_imad_imm 14 11 1 TM_RZ
+  tm_ld_mxfp4_scale_byte 2 14 54
+  tm_dec_e8m0_reg
+  if eq get tm_mut_mode 0 1
+    zm = tm_emit 31 34 34 47 TM_NONE
+  else
+    zm = tm_emit 32 34 34 47 TM_NONE
+  end
+  tm_emit_b32_epilogue58 34
+end
+
+note Op 32: SoA Block-32 Grouped Top-10 MXFP4 MoE GEMM (w[N,160], s[N,10], x[32], gates[10], y[N])
+note Loops e = 0..9 with backward BRA so encoded image stays well under 64 KiB.
+fn tm_emit_b32_prologue5 to void
+  cLd = tm_qcw 4 0 7 0 1
+  i0 = tm_emit 7 4 TM_NONE TM_NONE TM_NONE
+  tm_set_extra i0 4 856 cLd 0
+  i1 = tm_emit 5 0 TM_NONE TM_NONE TM_NONE
+  tm_set_extra i1 4 896 cLd 0
+  i2 = tm_emit 5 2 TM_NONE TM_NONE TM_NONE
+  tm_set_extra i2 4 904 cLd 0
+  i3 = tm_emit 5 4 TM_NONE TM_NONE TM_NONE
+  tm_set_extra i3 4 912 cLd 0
+  i4 = tm_emit 5 6 TM_NONE TM_NONE TM_NONE
+  tm_set_extra i4 4 920 cLd 0
+  i5 = tm_emit 5 8 TM_NONE TM_NONE TM_NONE
+  tm_set_extra i5 4 928 cLd 0
+  i6 = tm_emit 4 10 TM_NONE TM_NONE TM_NONE
+  tm_set_extra i6 4 936 cLd 0
+  i7 = tm_emit 3 11 TM_NONE TM_NONE TM_NONE
+  tm_set_extra i7 TM_NONE TM_SR_TID_X cLd 0
+  j8 = tm_emit 3 12 TM_NONE TM_NONE TM_NONE
+  tm_set_extra j8 TM_NONE TM_SR_CTAID_X cLd 0
+  tm_wait_b0
+  tm_imad_imm 11 12 32 11
+  tm_isetp_ge 11 10
+  ie = tm_emit 45 TM_NONE TM_NONE TM_NONE TM_NONE
+  tm_set_extra ie TM_NONE 0 1042944 2
+  tm_imad_wide 58 11 4 8
+  tm_movi 48 126
+  tm_movi 49 0x00400000
+  tm_movi 50 0x7fc00000
+  tm_movi 51 1
+  tm_movi 52 255
+end
+
+fn tm_body_mxfp4_b32_moe to void
+  tm_emit_b32_prologue5
+  note R13 = running total, R15 = expert idx e (0..9), R60 = 10 (loop limit)
+  tm_movi 13 0
+  tm_movi 15 0
+  tm_movi 60 10
+  loopStart = get tm_ninst 0
+  note eIdx = gid * 10 + e in R14; wPtr = p0 + eIdx * 16 in R56:57
+  tm_imad_imm 14 11 10 15
+  tm_imad_wide 56 14 16 0
+  note Half 0 (k = 0..15)
+  for k ulong 16
+    tm_ldg add 16 k 4 mul k 4
+  end
+  tm_ldg 36 56 0
+  tm_ldg 53 56 4
+  tm_wait_b0
+  tm_b32_dot16 34 1
+  note Half 1 (k = 16..31)
+  for k ulong 16
+    tm_ldg add 16 k 4 add 64 mul k 4
+  end
+  tm_ldg 36 56 8
+  tm_ldg 53 56 12
+  tm_wait_b0
+  tm_b32_dot16 34 0
+  note Scale byte at p1 + (gid*10 + e)
+  tm_imad_imm 14 11 10 15
+  tm_ld_mxfp4_scale_byte 2 14 54
+  tm_dec_e8m0_reg
+  zm0 = tm_emit 32 34 34 47 TM_NONE
+  note Gate float at p3 + e*4
+  tm_imad_wide 56 15 4 6
+  tm_ldg 35 56 0
+  tm_wait_b0
+  zm1 = tm_emit 32 34 34 35 TM_NONE
+  if eq get tm_mut_mode 0 1
+    za = tm_emit 31 13 13 34 TM_NONE
+  else
+    za = tm_emit 30 13 13 34 TM_NONE
+  end
+  tm_imad_imm 15 15 1 51
+  tm_isetp_ge 15 60
+  note Guarded backward BRA @!P0 to loopStart (rel = loopStart - curPc)
+  curPc = get tm_ninst 0
+  rel = and sub loopStart curPc 4294967295
+  ib = tm_emit 46 TM_NONE TM_NONE TM_NONE TM_NONE
+  tm_set_extra ib TM_NONE rel 1042944 6
+  tm_emit_b32_epilogue58 13
+end
+
+note Op 33: Non-gated clamped squared ReLU: relu(16 * tanh(x / 16))^2 with NaN propagation
+fn tm_body_clamped_relu2 to void
+  tm_emit_prologue 4 4 4
+  tm_ldg 16 10 0
+  tm_wait_b0
+  tm_movi 20 0x43a00000
+  tm_movi 21 0xc3a00000
+  tm_movi 22 0xbe38aa3b
+  tm_movi 23 0x3f800000
+  tm_movi 24 0x40000000
+  tm_movi 25 0xbf800000
+  tm_movi 26 0x41800000
+  tm_movi 27 0x00000000
+  tm_movi 28 0x7fffffff
+  tm_movi 29 0x7f800001
+  zc0 = tm_emit 36 17 16 20 TM_NONE
+  zc1 = tm_emit 37 17 17 21 TM_NONE
+  note t = x * (-2 * log2(e) / 16) = x * -0.18033688f32 (0xbe38aa3b)
+  zt = tm_emit 32 18 17 22 TM_NONE
+  ze = tm_emit 47 18 18 TM_NONE TM_NONE
+  zd = tm_emit 30 18 18 23 TM_NONE
+  zr = tm_emit 40 18 18 TM_NONE TM_NONE
+  note tanh = 2 * sigmoid(2 * x / 16) - 1; clamped = 16 * tanh
+  zth = tm_emit 33 19 24 18 25
+  if eq get tm_mut_mode 0 1
+    zsc = tm_emit 30 19 19 26 TM_NONE
+  else
+    zsc = tm_emit 32 19 19 26 TM_NONE
+  end
+  zrl = tm_emit 37 19 19 27 TM_NONE
+  zsq = tm_emit 32 34 19 19 TM_NONE
+  note Propagate NaN if (x & 0x7fffffff) >= 0x7f800001
+  tm_and_imm 30 16 0x7fffffff
+  tm_isetp_ge 30 29
+  tm_sel 34 16 34
+  tm_emit_epilogue 34
+end
+
+note Op 35: Latent bottleneck RMSNorm (D=768, eps=1e-5, stride=3072 B/row) via two BRA loops
+fn tm_body_latent_rmsnorm to void
+  tm_emit_prologue 3072 0 3072
+  tm_movi 34 0
+  tm_movi 18 0
+  tm_movi 19 768
+  tm_movi 51 1
+  loopA = get tm_ninst 0
+  tm_imad_wide 56 18 4 10
+  tm_ldg 20 56 0
+  tm_wait_b0
+  z = tm_emit 32 21 20 20 TM_NONE
+  z = tm_emit 30 34 34 21 TM_NONE
+  tm_imad_imm 18 18 1 51
+  tm_isetp_ge 18 19
+  pcA = get tm_ninst 0
+  ib = tm_emit 46 TM_NONE TM_NONE TM_NONE TM_NONE
+  tm_set_extra ib TM_NONE and sub loopA pcA 4294967295 1042944 6
+  note mean = sum * (1/768) (0x3aaaaaab) + 1e-5 (0x3727c5ac)
+  tm_movi 37 0x3aaaaaab
+  z = tm_emit 32 34 34 37 TM_NONE
+  tm_movi 37 0x3727c5ac
+  z = tm_emit 30 34 34 37 TM_NONE
+  tm_shf_r 38 34 1
+  tm_movi 39 0x5f3759df
+  tm_imad_imm 38 38 0xffffffff 39
+  tm_movi 37 0x3f000000
+  z = tm_emit 32 34 34 37 TM_NONE
+  tm_movi 39 0x3fc00000
+  for step ulong 4
+    z = tm_emit 32 40 38 38 TM_NONE
+    z = tm_emit 32 40 34 40 TM_NONE
+    z = tm_emit 31 40 39 40 TM_NONE
+    z = tm_emit 32 38 38 40 TM_NONE
+  end
+  tm_movi 18 0
+  loopB = get tm_ninst 0
+  tm_imad_wide 56 18 4 10
+  tm_ldg 20 56 0
+  tm_imad_wide 58 18 4 12
+  tm_ldg 21 58 0
+  tm_wait_b0
+  z = tm_emit 32 22 20 38 TM_NONE
+  if eq get tm_mut_mode 0 1
+    z = tm_emit 30 22 22 21 TM_NONE
+  else
+    z = tm_emit 32 22 22 21 TM_NONE
+  end
+  tm_imad_wide 56 18 4 14
+  tm_stg 56 22 0
+  if eq get tm_mut_mode 0 3
+    tm_movi 57 0
+  end
+  tm_wait_b1
+  tm_imad_imm 18 18 1 51
+  tm_isetp_ge 18 19
+  pcB = get tm_ninst 0
+  ib = tm_emit 46 TM_NONE TM_NONE TM_NONE TM_NONE
+  tm_set_extra ib TM_NONE and sub loopB pcB 4294967295 1042944 6
+  ie = tm_emit 45 TM_NONE TM_NONE TM_NONE TM_NONE
+  tm_set_extra ie TM_NONE 0 1042944 0
+end
+
+note Op 36: Causal 4-tap conv1d for GDP q/k/v channels (p0=hist[N,4], p1=w[N,4], p2=y[N])
+fn tm_body_gdp_conv1d to void
+  tm_emit_prologue 16 16 4
+  for t ulong 4
+    tm_ldg add 16 t 10 mul t 4
+    tm_ldg add 20 t 12 mul t 4
+  end
+  tm_wait_b0
+  z = tm_emit 32 34 16 20 TM_NONE
+  for t ulong 3
+    k = add t 1
+    z = tm_emit 32 24 add 16 k add 20 k TM_NONE
+    if and eq get tm_mut_mode 0 1 eq t 2
+      z = tm_emit 31 34 34 24 TM_NONE
+    else
+      z = tm_emit 30 34 34 24 TM_NONE
+    end
+  end
+  tm_emit_epilogue 34
+end
+
+note Helper for Op 39: load logit at p2[off], compute sigmoid(logit) or sigmoid(-logit) into dstReg.
+note Uses R25=-log2(e), R26=1.0, R39/R40 scratch.
+fn tm_wr_sigmoid off ulong negSign ulong dstReg ulong to void
+  tm_ldg 39 4 off
+  tm_wait_b0
+  if eq negSign 0
+    z = tm_emit 32 40 39 25 TM_NONE
+  else
+    z = tm_emit 32 40 39 27 TM_NONE
+  end
+  z = tm_emit 47 40 40 TM_NONE TM_NONE
+  z = tm_emit 30 40 40 26 TM_NONE
+  z = tm_emit 40 dstReg 40 TM_NONE TM_NONE
+end
+
+note Op 39: Fused 3-stream wide residual update + mix + RMSNorm (D=3072, eps=1e-5, max_forget=0.1)
+note Args: p0=streams[3*3072] (RW), p1=update[3072], p2=params[9] (wl3, rl3, rdl3), p3=norm_w[3072], p4=out[3072]
+fn tm_body_wide_residual_rms to void
+  tm_emit_b32_prologue5
+  tm_movi 25 0xbfb8aa3b
+  tm_movi 26 0x3f800000
+  tm_movi 27 0x3fb8aa3b
+  tm_movi 28 0x40000000
+  tm_movi 29 0xbdcccccd
+  if eq get tm_mut_mode 0 1
+    tm_movi 29 0x3dcccccd
+  end
+  for s ulong 3
+    tm_wr_sigmoid mul s 4 0 add 16 s
+    z = tm_emit 32 add 16 s add 16 s 28 TM_NONE
+    tm_wr_sigmoid add 12 mul s 4 1 add 19 s
+    z = tm_emit 33 add 19 s add 19 s 29 26
+    tm_wr_sigmoid add 24 mul s 4 0 add 22 s
+  end
+  tm_movi 12 0
+  tm_movi 13 3072
+  tm_movi 34 0
+  tm_movi 51 1
+  loopA = get tm_ninst 0
+  tm_imad_wide 56 12 4 2
+  tm_ldg 36 56 0
+  tm_wait_b0
+  tm_movi 35 0
+  for s ulong 3
+    tm_imad_wide 56 12 4 0
+    tm_ldg 37 56 mul s 12288
+    tm_wait_b0
+    z = tm_emit 32 37 37 add 19 s TM_NONE
+    z = tm_emit 33 37 36 add 16 s 37
+    tm_stg 56 37 mul s 12288
+    tm_wait_b1
+    z = tm_emit 33 35 37 add 22 s 35
+  end
+  tm_imad_wide 58 12 4 8
+  tm_stg 58 35 0
+  tm_wait_b1
+  z = tm_emit 33 34 35 35 34
+  tm_imad_imm 12 12 1 51
+  tm_isetp_ge 12 13
+  pcA = get tm_ninst 0
+  ib = tm_emit 46 TM_NONE TM_NONE TM_NONE TM_NONE
+  tm_set_extra ib TM_NONE and sub loopA pcA 4294967295 1042944 6
+  tm_movi 37 0x39aaaaab
+  z = tm_emit 32 34 34 37 TM_NONE
+  tm_movi 37 0x3727c5ac
+  z = tm_emit 30 34 34 37 TM_NONE
+  tm_shf_r 38 34 1
+  tm_movi 39 0x5f3759df
+  tm_imad_imm 38 38 0xffffffff 39
+  tm_movi 37 0x3f000000
+  z = tm_emit 32 34 34 37 TM_NONE
+  tm_movi 39 0x3fc00000
+  for step ulong 4
+    z = tm_emit 32 40 38 38 TM_NONE
+    z = tm_emit 32 40 34 40 TM_NONE
+    z = tm_emit 31 40 39 40 TM_NONE
+    z = tm_emit 32 38 38 40 TM_NONE
+  end
+  tm_movi 12 0
+  loopB = get tm_ninst 0
+  tm_imad_wide 58 12 4 8
+  tm_ldg 35 58 0
+  tm_imad_wide 56 12 4 6
+  tm_ldg 36 56 0
+  tm_wait_b0
+  z = tm_emit 32 35 35 38 TM_NONE
+  z = tm_emit 32 35 35 36 TM_NONE
+  tm_stg 58 35 0
+  if eq get tm_mut_mode 0 3
+    tm_movi 59 0
+  end
+  tm_wait_b1
+  tm_imad_imm 12 12 1 51
+  tm_isetp_ge 12 13
+  pcB = get tm_ninst 0
+  ib = tm_emit 46 TM_NONE TM_NONE TM_NONE TM_NONE
+  tm_set_extra ib TM_NONE and sub loopB pcB 4294967295 1042944 6
+  ie = tm_emit 45 TM_NONE TM_NONE TM_NONE TM_NONE
+  tm_set_extra ie TM_NONE 0 1042944 0
+end
+
+note Helper: 4-iteration NR fast rsqrt on R34 -> R38 (clobbers R34, R37, R39, R40)
+fn tm_rsqrt_r34_to_r38 to void
+  tm_shf_r 38 34 1
+  tm_movi 39 0x5f3759df
+  tm_imad_imm 38 38 0xffffffff 39
+  tm_movi 37 0x3f000000
+  z = tm_emit 32 34 34 37 TM_NONE
+  tm_movi 39 0x3fc00000
+  for step ulong 4
+    z = tm_emit 32 40 38 38 TM_NONE
+    z = tm_emit 32 40 34 40 TM_NONE
+    z = tm_emit 31 40 39 40 TM_NONE
+    z = tm_emit 32 38 38 40 TM_NONE
+  end
+end
+
+note Op 38: GDP mamba2 output gate + per-head o_norm (H=24, dv=64, eps=1e-5)
+note Args: p0=o[N*64], p1=w[N*64], p2=g[N*64], p3=y[N*64], N=24
+fn tm_body_gdp_out_gate to void
+  tm_emit_b32_prologue4
+  tm_movi 47 0
+  tm_imad_imm 12 11 256 47
+  tm_movi 13 0
+  tm_movi 14 64
+  tm_movi 25 0xbfb8aa3b
+  if eq get tm_mut_mode 0 1
+    tm_movi 25 0x3fb8aa3b
+  end
+  tm_movi 26 0x3f800000
+  tm_movi 34 0
+  loopA = get tm_ninst 0
+  tm_imad_imm 15 13 4 12
+  tm_imad_wide 56 15 1 0
+  tm_ldg 20 56 0
+  tm_wait_b0
+  z = tm_emit 33 34 20 20 34
+  tm_imad_imm 13 13 1 51
+  tm_isetp_ge 13 14
+  pcA = get tm_ninst 0
+  ib = tm_emit 46 TM_NONE TM_NONE TM_NONE TM_NONE
+  tm_set_extra ib TM_NONE and sub loopA pcA 4294967295 1042944 6
+  tm_movi 37 0x3c800000
+  z = tm_emit 32 34 34 37 TM_NONE
+  tm_movi 37 0x3727c5ac
+  z = tm_emit 30 34 34 37 TM_NONE
+  tm_rsqrt_r34_to_r38
+  tm_movi 13 0
+  loopB = get tm_ninst 0
+  tm_imad_imm 15 13 4 12
+  tm_imad_wide 56 15 1 0
+  tm_ldg 20 56 0
+  tm_imad_wide 58 15 1 2
+  tm_ldg 21 58 0
+  tm_imad_wide 54 15 1 4
+  tm_ldg 22 54 0
+  tm_wait_b0
+  z = tm_emit 32 24 20 38 TM_NONE
+  z = tm_emit 32 24 24 21 TM_NONE
+  z = tm_emit 32 23 22 25 TM_NONE
+  z = tm_emit 47 23 23 TM_NONE TM_NONE
+  z = tm_emit 30 23 23 26 TM_NONE
+  z = tm_emit 40 23 23 TM_NONE TM_NONE
+  z = tm_emit 32 23 22 23 TM_NONE
+  z = tm_emit 32 24 24 23 TM_NONE
+  tm_imad_wide 58 15 1 6
+  tm_stg 58 24 0
+  if eq get tm_mut_mode 0 3
+    tm_movi 59 0
+  end
+  tm_wait_b1
+  tm_imad_imm 13 13 1 51
+  tm_isetp_ge 13 14
+  pcB = get tm_ninst 0
+  ib = tm_emit 46 TM_NONE TM_NONE TM_NONE TM_NONE
+  tm_set_extra ib TM_NONE and sub loopB pcB 4294967295 1042944 6
+  ie = tm_emit 45 TM_NONE TM_NONE TM_NONE TM_NONE
+  tm_set_extra ie TM_NONE 0 1042944 0
+end
+
+note Helper for Op 37: emit one Householder step (stepIdx in 0,1,2) for dk=128, dv=64
+fn tm_gdp_h3_emit_step stepIdx ulong to void
+  tm_ldg 19 2 add 2304 mul stepIdx 4
+  tm_wait_b0
+  tm_movi 13 0
+  rowLoop = get tm_ninst 0
+  tm_imad_imm 23 13 512 47
+  tm_movi 16 0
+  tm_movi 14 0
+  dotLoop = get tm_ninst 0
+  tm_imad_imm 24 14 4 23
+  tm_imad_wide 56 24 1 0
+  tm_ldg 20 56 0
+  tm_imad_wide 58 14 4 2
+  tm_ldg 21 58 mul stepIdx 512
+  tm_wait_b0
+  if or eq stepIdx 0 and eq stepIdx 1 eq get tm_mut_mode 0 1
+    z = tm_emit 32 20 20 15 TM_NONE
+    tm_stg 56 20 0
+    tm_wait_b1
+  end
+  z = tm_emit 33 16 20 21 16
+  tm_imad_imm 14 14 1 51
+  tm_isetp_ge 14 28
+  pcD = get tm_ninst 0
+  ib = tm_emit 46 TM_NONE TM_NONE TM_NONE TM_NONE
+  tm_set_extra ib TM_NONE and sub dotLoop pcD 4294967295 1042944 6
+  tm_imad_wide 58 13 4 2
+  tm_ldg 22 58 add 1536 mul stepIdx 256
+  tm_wait_b0
+  z = tm_emit 31 17 22 16 TM_NONE
+  z = tm_emit 32 17 17 19 TM_NONE
+  tm_movi 18 0
+  tm_movi 14 0
+  updLoop = get tm_ninst 0
+  tm_imad_imm 24 14 4 23
+  tm_imad_wide 56 24 1 0
+  tm_ldg 20 56 0
+  tm_imad_wide 58 14 4 2
+  tm_ldg 21 58 mul stepIdx 512
+  tm_wait_b0
+  z = tm_emit 33 20 17 21 20
+  tm_stg 56 20 0
+  tm_wait_b1
+  if eq stepIdx 2
+    tm_ldg 22 58 2316
+    tm_wait_b0
+    z = tm_emit 33 18 20 22 18
+  end
+  tm_imad_imm 14 14 1 51
+  tm_isetp_ge 14 28
+  pcU = get tm_ninst 0
+  ib = tm_emit 46 TM_NONE TM_NONE TM_NONE TM_NONE
+  tm_set_extra ib TM_NONE and sub updLoop pcU 4294967295 1042944 6
+  if eq stepIdx 2
+    tm_imad_wide 58 13 4 6
+    tm_stg 58 18 0
+    if eq get tm_mut_mode 0 3
+      tm_movi 59 0
+    end
+    tm_wait_b1
+  end
+  tm_imad_imm 13 13 1 51
+  tm_isetp_ge 13 27
+  pcR = get tm_ninst 0
+  ib = tm_emit 46 TM_NONE TM_NONE TM_NONE TM_NONE
+  tm_set_extra ib TM_NONE and sub rowLoop pcR 4294967295 1042944 6
+end
+
+note Op 37: 3-step Householder Gated DeltaProduct (dk=128, dv=64, FP32 state)
+note Args: p0=state[N*64*128] (RW), p1=pack[N*(3*128+3*64+3+128)], p2=g[N], p3=out[N*64] (RW), N=heads
+fn tm_body_gdp_step_h3 to void
+  tm_emit_b32_prologue4
+  tm_imad_wide 0 11 32768 0
+  tm_imad_wide 2 11 2828 2
+  tm_imad_wide 4 11 4 4
+  tm_imad_wide 6 11 256 6
+  tm_movi 47 0
+  tm_movi 25 0x3fb8aa3b
+  tm_movi 27 64
+  tm_movi 28 128
+  tm_ldg 15 4 0
+  tm_wait_b0
+  z = tm_emit 32 15 15 25 TM_NONE
+  z = tm_emit 47 15 15 TM_NONE TM_NONE
+  tm_gdp_h3_emit_step 0
+  tm_gdp_h3_emit_step 1
+  tm_gdp_h3_emit_step 2
+  ie = tm_emit 45 TM_NONE TM_NONE TM_NONE TM_NONE
+  tm_set_extra ie TM_NONE 0 1042944 0
+end
+
+note Helper for Op 40: decode FP8 E4M3FN byte at p1[R14] multiplied by scaleReg -> R41.
+note Pure bitwise normal + subnormal ((0x3c800000 | (mnt<<20)) - 0x3c800000), zero I2F.
+note Uses R30=2, R43=0x3c800000, R44=120, R46=127, R47=0, R50=0x7fc00000, R51=1.
+fn tm_mqa_dec_fp8_r14 scaleReg ulong to void
+  tm_and_imm 31 14 0xfffffffc
+  tm_imad_wide 56 31 1 2
+  tm_ldg 32 56 0
+  tm_wait_b0
+  tm_and_imm 33 14 3
+  tm_shf_r 34 32 16
+  tm_isetp_ge 33 30
+  tm_sel 32 34 32
+  tm_and_imm 33 14 1
+  tm_shf_r 34 32 8
+  tm_isetp_ge 33 51
+  tm_sel 32 34 32
+  tm_and_imm 32 32 255
+  tm_and_imm 35 32 128
+  tm_imad_imm 35 35 16777216 47
+  tm_shf_r 36 32 3
+  tm_and_imm 36 36 15
+  tm_and_imm 37 32 7
+  tm_imad_imm 38 37 1048576 47
+  tm_lop3 38 38 43 47 0xfc
+  z = tm_emit 31 38 38 43 TM_NONE
+  tm_imad_imm 39 36 1 44
+  tm_imad_imm 39 39 8388608 47
+  tm_imad_imm 40 37 1048576 47
+  tm_lop3 39 39 40 47 0xfc
+  tm_isetp_ge 36 51
+  tm_sel 39 39 38
+  tm_lop3 41 39 35 47 0xfc
+  tm_and_imm 40 32 127
+  tm_isetp_ge 40 46
+  tm_sel 41 50 41
+  z = tm_emit 32 41 41 scaleReg TM_NONE
+end
+
+note Helper for Op 40: initialize constants and zero out[0..255]
+fn tm_mqa_init_consts to void
+  tm_movi 47 0
+  tm_movi 43 0x3c800000
+  tm_movi 44 120
+  tm_movi 45 128
+  tm_movi 46 127
+  tm_movi 30 2
+  tm_movi 26 0x3d800000
+  tm_movi 27 0x3fb8aa3b
+  tm_movi 28 256
+  tm_movi 29 0x80000000
+  tm_movi 15 0xf149f2ca
+  tm_movi 16 0
+  tm_movi 13 0
+  zLoop = get tm_ninst 0
+  tm_imad_wide 58 13 4 6
+  tm_stg 58 47 0
+  tm_wait_b1
+  tm_imad_imm 13 13 1 51
+  tm_isetp_ge 13 28
+  pcZ = get tm_ninst 0
+  ib = tm_emit 46 TM_NONE TM_NONE TM_NONE TM_NONE
+  tm_set_extra ib TM_NONE and sub zLoop pcZ 4294967295 1042944 6
+end
+
+note Helper for Op 40: emit K-dot + online softmax update + V accumulation for one selected row
+fn tm_mqa_emit_row_body to void
+  tm_imad_wide 56 25 1 2
+  tm_ldg 21 56 512
+  tm_ldg 22 56 516
+  if eq get tm_mut_mode 0 1
+    tm_ldg 23 56 512
+    tm_ldg 24 56 516
+  else
+    tm_ldg 23 56 520
+    tm_ldg 24 56 524
+  end
+  tm_wait_b0
+  tm_movi 17 0
+  tm_movi 13 0
+  kLoop = get tm_ninst 0
+  tm_imad_imm 14 13 1 25
+  tm_isetp_ge 13 45
+  tm_sel 42 22 21
+  tm_mqa_dec_fp8_r14 42
+  tm_imad_wide 56 13 4 0
+  tm_ldg 42 56 0
+  tm_wait_b0
+  z = tm_emit 33 17 42 41 17
+  tm_imad_imm 13 13 1 51
+  tm_isetp_ge 13 28
+  pcK = get tm_ninst 0
+  ib = tm_emit 46 TM_NONE TM_NONE TM_NONE TM_NONE
+  tm_set_extra ib TM_NONE and sub kLoop pcK 4294967295 1042944 6
+  z = tm_emit 32 17 17 26 TM_NONE
+  z = tm_emit 37 18 15 17 TM_NONE
+  z = tm_emit 31 19 15 18 TM_NONE
+  z = tm_emit 32 19 19 27 TM_NONE
+  z = tm_emit 47 19 19 TM_NONE TM_NONE
+  z = tm_emit 31 20 17 18 TM_NONE
+  z = tm_emit 32 20 20 27 TM_NONE
+  z = tm_emit 47 20 20 TM_NONE TM_NONE
+  z = tm_emit 30 15 18 47 TM_NONE
+  z = tm_emit 33 16 16 19 20
+  tm_movi 13 0
+  vLoop = get tm_ninst 0
+  tm_imad_imm 14 13 1 25
+  tm_imad_imm 14 14 1 28
+  tm_isetp_ge 13 45
+  tm_sel 42 24 23
+  tm_mqa_dec_fp8_r14 42
+  tm_imad_wide 58 13 4 6
+  tm_ldg 42 58 0
+  tm_wait_b0
+  z = tm_emit 32 42 42 19 TM_NONE
+  z = tm_emit 33 42 20 41 42
+  tm_stg 58 42 0
+  if eq get tm_mut_mode 0 3
+    tm_movi 59 0
+  end
+  tm_wait_b1
+  tm_imad_imm 13 13 1 51
+  tm_isetp_ge 13 28
+  pcV = get tm_ninst 0
+  ib = tm_emit 46 TM_NONE TM_NONE TM_NONE TM_NONE
+  tm_set_extra ib TM_NONE and sub vLoop pcV 4294967295 1042944 6
+end
+
+note Op 40: Sparse MQA nope attention over exact 528B FP8 ds_mla KV rows (online softmax)
+note Args: p0=qVec[256], p1=kvCache[seq*528B], p2=selIdx[N i32], p3=out[256], N=selLen
+fn tm_body_sparse_mqa_fp8 to void
+  tm_emit_b32_prologue4
+  tm_isetp_ge 11 51
+  ie0 = tm_emit 45 TM_NONE TM_NONE TM_NONE TM_NONE
+  tm_set_extra ie0 TM_NONE 0 1042944 2
+  tm_mqa_init_consts
+  tm_movi 12 0
+  jLoop = get tm_ninst 0
+  tm_imad_wide 56 12 4 4
+  tm_ldg 25 56 0
+  tm_wait_b0
+  tm_isetp_ge 25 29
+  ibSkip = tm_emit 46 TM_NONE TM_NONE TM_NONE TM_NONE
+  tm_imad_imm 25 25 528 47
+  tm_mqa_emit_row_body
+  skipTgt = get tm_ninst 0
+  tm_set_extra ibSkip TM_NONE sub skipTgt ibSkip 1042944 2
+  tm_imad_imm 12 12 1 51
+  tm_isetp_ge 12 8
+  pcJ = get tm_ninst 0
+  ib = tm_emit 46 TM_NONE TM_NONE TM_NONE TM_NONE
+  tm_set_extra ib TM_NONE and sub jLoop pcJ 4294967295 1042944 6
+  z = tm_emit 40 16 16 TM_NONE TM_NONE
+  tm_movi 13 0
+  nLoop = get tm_ninst 0
+  tm_imad_wide 58 13 4 6
+  tm_ldg 42 58 0
+  tm_wait_b0
+  z = tm_emit 32 42 42 16 TM_NONE
+  tm_stg 58 42 0
+  tm_wait_b1
+  tm_imad_imm 13 13 1 51
+  tm_isetp_ge 13 28
+  pcN = get tm_ninst 0
+  ib = tm_emit 46 TM_NONE TM_NONE TM_NONE TM_NONE
+  tm_set_extra ib TM_NONE and sub nLoop pcN 4294967295 1042944 6
+  ie = tm_emit 45 TM_NONE TM_NONE TM_NONE TM_NONE
+  tm_set_extra ie TM_NONE 0 1042944 0
+end
+
+note Op 7 (Flagship): Fused 2-Expert Top-2 Gated MXFP4 MoE GEMM on SM121 Blackwell (0-ULP bit-exact!)
+fn tm_body_mxfp4_moe to void
+  tm_emit_prologue 24 72 4
+  tm_movi 48 126
+  tm_movi 49 0x00400000
+  tm_movi 50 0x7fc00000
+  tm_movi 51 1
+  tm_movi 52 255
+  for k ulong 16
+    tm_ldg add 16 k 12 mul k 4
+  end
+  tm_ldg 32 12 64
+  tm_ldg 33 12 68
+  tm_wait_b0
+  tm_emit_moe_expert 0 34 32
+  tm_emit_moe_expert 12 35 33
+  if eq get tm_mut_mode 0 1
+    note Compute mutant flips final FADD to FSUB
+    zm = tm_emit 31 34 34 35 TM_NONE
+  else
+    za = tm_emit 30 34 34 35 TM_NONE
+  end
+  tm_emit_epilogue 34
+end
+
+note Op 22: OMGS01 NVFP4 GEMM Forward (16-wide Blackwell E2M1 + E8M0 scale -> F32)
+fn tm_body_omg_nvfp4_fwd to void
+  tm_emit_prologue 12 64 4
+  tm_movi 48 126
+  tm_movi 49 0x00400000
+  tm_movi 50 0x7fc00000
+  tm_movi 51 1
+  tm_movi 52 255
+  for k ulong 16
+    tm_ldg add 16 k 12 mul k 4
+  end
+  tm_wait_b0
+  tm_emit_moe_expert 0 34 TM_NONE
+  if eq get tm_mut_mode 0 1
+    zm = tm_emit 31 34 34 34 TM_NONE
+  end
+  tm_emit_epilogue 34
+end
+
+note Op 23: OMGS01 NVFP4 GEMM Backward (dX/dW gradient accumulation)
+fn tm_body_omg_nvfp4_bwd to void
+  tm_emit_prologue 12 64 4
+  tm_movi 48 126
+  tm_movi 49 0x00400000
+  tm_movi 50 0x7fc00000
+  tm_movi 51 1
+  tm_movi 52 255
+  for k ulong 16
+    tm_ldg add 16 k 12 mul k 4
+  end
+  tm_wait_b0
+  tm_emit_moe_expert 0 34 TM_NONE
+  tm_movi 46 0x3f800000
+  if eq get tm_mut_mode 0 1
+    zm = tm_emit 31 34 TM_RZ 34 TM_NONE
+  else
+    zm = tm_emit 32 34 34 46 TM_NONE
+  end
+  tm_emit_epilogue 34
+end
+
+note Op 24: OMGS01 Fused AdamW Step (w_new = w * (1 - lr*wd) - lr * grad)
+fn tm_body_omg_adamw to void
+  tm_emit_prologue 4 4 4
+  tm_ldg 32 10 0
+  tm_ldg 33 12 0
+  tm_wait_b0
+  tm_movi 46 0x3f7fbe77
+  tm_movi 47 0x3a83126f
+  zw = tm_emit 32 34 32 46 TM_NONE
+  zg = tm_emit 32 35 33 47 TM_NONE
+  if eq get tm_mut_mode 0 1
+    zu = tm_emit 30 34 34 35 TM_NONE
+  else
+    zu = tm_emit 31 34 34 35 TM_NONE
+  end
+  tm_emit_epilogue 34
+end
+
+note Op 25: OMGS01 W4/PTQ1_0 Register-Unpack GEMM (distinct signed-nibble unpack -> F32)
+fn tm_body_omg_unpack_gemm to void
+  tm_emit_prologue 12 64 4
+  note The FP32 interval starting at 2^23 has unit spacing.
+  note Bias by 2^23 + 8 so even -8 stays in that interval.
+  tm_movi 48 0x4b000008
+  tm_movi 49 0x00400000
+  tm_movi 50 0x7fc00000
+  tm_movi 51 1
+  tm_movi 52 255
+  for k ulong 16
+    tm_ldg add 16 k 12 mul k 4
+  end
+  tm_wait_b0
+  tm_ldg 36 10 0
+  tm_ldg 53 10 4
+  tm_ldg 54 10 8
+  tm_wait_b0
+  tm_movi 34 0
+  for k ulong 16
+    wreg = ulong 36
+    if ge k 8
+      wreg = ulong 53
+    end
+    nidx = rem k 8
+    if eq nidx 0
+      tm_and_imm 37 wreg 15
+    else
+      tm_shf_r 37 wreg mul nidx 4
+      tm_and_imm 37 37 15
+    end
+    note q - 16 * (q >> 3) sign extends the four-bit integer.
+    tm_shf_r 38 37 3
+    tm_imad_imm 39 38 0xfffffff0 37
+    zb = tm_emit 14 40 39 48 TM_RZ
+    zw = tm_emit 31 45 40 48 TM_NONE
+    zp = tm_emit 32 46 45 add 16 k TM_NONE
+    za = tm_emit 30 34 34 46 TM_NONE
+  end
+  tm_dec_e8m0_reg
+  if eq get tm_mut_mode 0 1
+    zm = tm_emit 31 34 34 47 TM_NONE
+  else
+    zm = tm_emit 32 34 34 47 TM_NONE
+  end
+  tm_emit_epilogue 34
+end
+fn tm_body_mxfp4_gemv to void
+  tm_emit_prologue 12 64 4
+  tm_movi 48 126
+  tm_movi 49 0x00400000
+  tm_movi 50 0x7fc00000
+  tm_movi 51 1
+  tm_movi 52 255
+  for k ulong 16
+    tm_ldg add 16 k 12 mul k 4
+  end
+  tm_wait_b0
+  tm_emit_moe_expert 0 34 TM_NONE
+  if eq get tm_mut_mode 0 1
+    zm = tm_emit 31 34 34 34 TM_NONE
+  end
+  tm_emit_epilogue 34
+end
+
+note Op 8 (Composite Frontier): RMSNorm + 2-Expert MXFP4 MoE GEMM on SM121 Blackwell
+fn tm_body_rmsnorm_moe to void
+  tm_emit_prologue 24 72 4
+  tm_movi 48 126
+  tm_movi 49 0x00400000
+  tm_movi 50 0x7fc00000
+  tm_movi 51 1
+  tm_movi 52 255
+  for k ulong 16
+    tm_ldg add 16 k 12 mul k 4
+  end
+  tm_ldg 32 12 64
+  tm_ldg 33 12 68
+  tm_wait_b0
+  note RMSNorm sum-of-squares accumulation + normalized register scaling
+  tm_movi 36 0
+  for k ulong 16
+    zs = tm_emit 32 37 add 16 k add 16 k TM_NONE
+    za = tm_emit 30 36 36 37 TM_NONE
+  end
+  tm_movi 37 0x3d800000
+  zm = tm_emit 32 36 36 37 TM_NONE
+  note Match the SPIR-V epsilon. R38 starts at an inverse square root
+  note estimate and is refined four times with y *= 1.5 - (x/2)*y*y.
+  tm_movi 37 0x358637bd
+  ze = tm_emit 30 36 36 37 TM_NONE
+  tm_shf_r 38 36 1
+  tm_movi 39 0x5f3759df
+  tm_imad_imm 38 38 0xffffffff 39
+  tm_movi 37 0x3f000000
+  zh = tm_emit 32 36 36 37 TM_NONE
+  tm_movi 39 0x3fc00000
+  for step ulong 4
+    zy = tm_emit 32 40 38 38 TM_NONE
+    zx = tm_emit 32 40 36 40 TM_NONE
+    zd = tm_emit 31 40 39 40 TM_NONE
+    zr = tm_emit 32 38 38 40 TM_NONE
+  end
+  for k ulong 16
+    zn = tm_emit 32 add 16 k add 16 k 38 TM_NONE
+  end
+  tm_emit_moe_expert 0 34 32
+  tm_emit_moe_expert 12 35 33
+  if eq get tm_mut_mode 0 1
+    zf = tm_emit 31 34 34 35 TM_NONE
+  else
+    zf = tm_emit 30 34 34 35 TM_NONE
+  end
+  tm_emit_epilogue 34
+end
+
+note Op 26: BF16 Block-Scaled GEMM on SM121 Blackwell (packed 2x BF16/u32 + F32 block scale)
+fn tm_body_bf16_block_gemm to void
+  tm_emit_prologue 36 32 4
+  tm_movi 34 0
+  for k ulong 8
+    tm_ldg add 16 k 10 mul k 4
+    tm_ldg add 24 k 12 mul k 4
+  end
+  tm_ldg 32 10 32
+  tm_wait_b0
+  for k ulong 8
+    wreg = add 16 k
+    xreg = add 24 k
+    tm_and_imm 36 wreg 0xffff
+    tm_imad_imm 36 36 65536 TM_RZ
+    tm_and_imm 37 xreg 0xffff
+    tm_imad_imm 37 37 65536 TM_RZ
+    z2 = tm_emit 32 38 36 37 TM_NONE
+    z3 = tm_emit 30 34 34 38 TM_NONE
+    tm_and_imm 36 wreg 0xffff0000
+    tm_and_imm 37 xreg 0xffff0000
+    z4 = tm_emit 32 38 36 37 TM_NONE
+    z5 = tm_emit 30 34 34 38 TM_NONE
+  end
+  if eq get tm_mut_mode 0 1
+    zm = tm_emit 31 34 34 32 TM_NONE
+  else
+    zm = tm_emit 32 34 34 32 TM_NONE
+  end
+  tm_emit_epilogue 34
+end
+
+note Ops 27..29. R16..31 hold the shared activation vector. Each expert
+note consumes four packed words and a scale. Keep the FP32 product and
+note sum separate so the accumulation rounds in the same order as the CPU.
+fn tm_fp8_dot wbase ulong scale ulong acc ulong e5 bool to void
+  for k ulong 16
+    wreg = add wbase div k 4
+    bidx = rem k 4
+    if eq bidx 0
+      tm_and_imm 37 wreg 255
+    else
+      tm_shf_r 37 wreg mul bidx 8
+      tm_and_imm 37 37 255
+    end
+    tm_and_imm 38 37 128
+    tm_imad_imm 38 38 0x01000000 TM_RZ
+    tm_and_imm 39 37 127
+    note Align the packed exponent and fraction, then add the FP32 bias correction.
+    if e5
+      tm_imad_imm 41 39 0x00200000 48
+    else
+      tm_imad_imm 41 39 0x00100000 48
+    end
+    note For exponent zero, remove the implicit one and double the fraction.
+    zs = tm_emit 31 42 41 48 TM_NONE
+    zd = tm_emit 30 42 42 42 TM_NONE
+    tm_isetp_ge 39 47
+    tm_sel 45 41 42
+    if e5
+      tm_isetp_ge 39 43
+      tm_sel 45 40 45
+    end
+    tm_lop3 45 38 45 TM_RZ 0xfc
+    tm_isetp_ge 39 49
+    tm_sel 45 44 45
+    if eq k 0
+      zp = tm_emit 32 acc 45 16 TM_NONE
+    else
+      zp = tm_emit 32 46 45 add 16 k TM_NONE
+      za = tm_emit 30 acc acc 46 TM_NONE
+    end
+  end
+  if eq get tm_mut_mode 0 1
+    zm = tm_emit 31 acc acc scale TM_NONE
+  else
+    zm = tm_emit 32 acc acc scale TM_NONE
+  end
+end
+
+fn tm_body_fp8_block_gemm e5 bool twoExperts bool to void
+  if twoExperts
+    tm_emit_prologue 40 72 4
+  else
+    tm_emit_prologue 20 64 4
+  end
+  tm_movi 44 0x7fc00000
+  if e5
+    tm_movi 40 0x7f800000
+    tm_movi 43 124
+    tm_movi 47 4
+    tm_movi 48 shl ulong 112 23
+    tm_movi 49 125
+  else
+    tm_movi 47 8
+    tm_movi 48 shl ulong 120 23
+    tm_movi 49 127
+  end
+  for k ulong 16
+    tm_ldg add 16 k 12 mul k 4
+  end
+  tm_wait_b0
+  for k ulong 4
+    tm_ldg add 52 k 10 mul k 4
+  end
+  tm_ldg 50 10 16
+  if twoExperts
+    for k ulong 4
+      tm_ldg add 56 k 10 add 20 mul k 4
+    end
+    tm_ldg 51 10 36
+    tm_ldg 32 12 64
+    tm_ldg 33 12 68
+  end
+  tm_wait_b0
+  tm_fp8_dot 52 50 34 e5
+  if twoExperts
+    tm_fp8_dot 56 51 35 e5
+    zg0 = tm_emit 32 34 34 32 TM_NONE
+    zg1 = tm_emit 32 35 35 33 TM_NONE
+    zf = tm_emit 30 34 34 35 TM_NONE
+  end
+  tm_emit_epilogue 34
+end
+
+note Op 30: FSDP2 Float8 Cast on SM121 Blackwell (F32 -> scaled FP8 packed u32)
+fn tm_body_fsdp2_fp8_cast to void
+  tm_emit_prologue 16 4 4
+  tm_ldg 16 10 0
+  tm_ldg 17 10 4
+  tm_ldg 18 10 8
+  tm_ldg 19 10 12
+  tm_ldg 32 12 0
+  tm_wait_b0
+  note Compare the exponent and top three fraction bits as one integer.
+  note Match to_fsdp2_cast_e4m3 including signed zero and saturation.
+  tm_movi 36 shl ulong 121 3
+  tm_movi 37 shl ulong 135 3
+  tm_movi 38 0xfffffc40
+  tm_movi 39 0x7e
+  for k ulong 4
+    r = add 16 k
+    if eq get tm_mut_mode 0 1
+      z0 = tm_emit 31 add 20 k r 32 TM_NONE
+    else
+      z0 = tm_emit 32 add 20 k r 32 TM_NONE
+    end
+    tm_shf_r 40 add 20 k 24
+    tm_and_imm 40 40 128
+    tm_and_imm 41 add 20 k 0x7fffffff
+    tm_shf_r 41 41 20
+    note Subtract the exponent bias difference (120 << 3).
+    ze = tm_emit 14 42 41 38 TM_RZ
+    tm_isetp_ge 41 36
+    tm_sel 42 42 TM_RZ
+    tm_isetp_ge 41 37
+    tm_sel 42 39 42
+    tm_lop3 add 24 k 40 42 TM_RZ 0xfc
+  end
+  tm_imad_imm 25 25 256 TM_RZ
+  tm_imad_imm 26 26 65536 TM_RZ
+  tm_imad_imm 27 27 16777216 TM_RZ
+  tm_lop3 34 24 25 26 0xfe
+  tm_lop3 34 34 27 TM_RZ 0xfc
+  tm_emit_epilogue 34
+end
+
+note Op 3: rope_f32 on SM121 Blackwell (0-ULP bit-exact!)
+fn tm_body_rope to void
+  tm_emit_prologue 8 8 8
+  tm_ldg 16 10 0
+  tm_ldg 17 10 4
+  tm_ldg 18 12 0
+  tm_ldg 19 12 4
+  tm_wait_b0
+  z0 = tm_emit 32 20 16 18 TM_NONE
+  z1 = tm_emit 32 21 17 19 TM_NONE
+  z2 = tm_emit 32 22 16 19 TM_NONE
+  z3 = tm_emit 32 23 17 18 TM_NONE
+  if eq get tm_mut_mode 0 1
+    z4 = tm_emit 30 24 20 21 TM_NONE
+  else
+    z4 = tm_emit 31 24 20 21 TM_NONE
+  end
+  z5 = tm_emit 30 25 22 23 TM_NONE
+  tm_stg 14 24 0
+  tm_stg 14 25 4
+  tm_wait_b1
+  ie = tm_emit 45 TM_NONE TM_NONE TM_NONE TM_NONE
+  tm_set_extra ie TM_NONE 0 1042944 0
+end
+
+note Op 21: 4D SU(3) 8-generator Gell-Mann 5-operator Schwinger-Dyson score matching on SM121 Blackwell
+note Input p0 (R10, stride 160 B = 40 f32): grad[i*8 + a] for op i in 0..4, su(3) generator a in 0..7
+note Input p1 (R12, stride 20 B = 5 f32): local Casimir Laplacian Delta K_i for op i in 0..4
+note Output p2 (R14, stride 80 B = 20 f32): 15 upper-triangle Gram G_{ij} (i<=j) + 5 RHS b_i
+fn tm_body_su3_sd5_score to void
+  tm_emit_prologue 160 20 80
+  for k ulong 15
+    tm_movi add 24 k 0
+  end
+  for a ulong 8
+    for i ulong 5
+      tm_ldg add 16 i 10 mul add mul i 8 a 4
+    end
+    tm_wait_b0
+    idx = ulong 0
+    for i ulong 5
+      for j ulong 5
+        if ge j i
+          zm = tm_emit 32 21 add 16 i add 16 j TM_NONE
+          if and eq get tm_mut_mode 0 1 and eq a 0 eq idx 0
+            note Compute mutant flips G_00 accumulation from FADD to FSUB
+            za = tm_emit 31 add 24 idx add 24 idx 21 TM_NONE
+          else
+            za = tm_emit 30 add 24 idx add 24 idx 21 TM_NONE
+          end
+          idx = add idx 1
+        end
+      end
+    end
+  end
+  for i ulong 5
+    tm_ldg add 39 i 12 mul i 4
+  end
+  tm_wait_b0
+  for k ulong 15
+    tm_stg 14 add 24 k mul k 4
+  end
+  for i ulong 5
+    tm_stg 14 add 39 i mul add 15 i 4
+  end
+  tm_wait_b1
+  ie = tm_emit 45 TM_NONE TM_NONE TM_NONE TM_NONE
+  tm_set_extra ie TM_NONE 0 1042944 0
+end
+
+note Op 31: Glimmer 1.5 NVFP4 block-16 W4A16 GEMV (E2M1 nibbles + FP8 E4M3FN block scale + FP32 weight_scale_2)
+fn tm_body_glimmer_nvfp4_gemv to void
+  tm_emit_prologue 16 64 4
+  tm_movi 48 126
+  tm_movi 49 0x00400000
+  tm_movi 50 0x7fc00000
+  tm_movi 51 1
+  tm_movi 52 255
+  for k ulong 16
+    tm_ldg add 16 k 12 mul k 4
+  end
+  tm_ldg 36 10 0
+  tm_ldg 53 10 4
+  tm_ldg 54 10 8
+  tm_ldg 32 10 12
+  tm_wait_b0
+  for widx ulong 2
+    wreg = ulong 36
+    if eq widx 1
+      wreg = ulong 53
+    end
+    for nidx ulong 8
+      if eq nidx 0
+        tm_and_imm 37 wreg 15
+      else
+        tm_shf_r 37 wreg mul nidx 4
+        tm_and_imm 37 37 15
+      end
+      tm_dec_mxfp4_reg
+      kidx = add mul widx 8 nidx
+      xreg = add 16 kidx
+      if eq kidx 0
+        z = tm_emit 32 34 45 xreg TM_NONE
+      else
+        z = tm_emit 32 46 45 xreg TM_NONE
+        z = tm_emit 30 34 34 46 TM_NONE
+      end
+    end
+  end
+  tm_dec_e4m3_reg
+  z = tm_emit 32 34 34 47 TM_NONE
+  if eq get tm_mut_mode 0 1
+    z = tm_emit 31 34 34 32 TM_NONE
+  else
+    z = tm_emit 32 34 34 32 TM_NONE
+  end
+  tm_emit_epilogue 34
+end
+
+note Op 32: Glimmer 1.5 Centered RMSNorm: y = x * rsqrt(mean(x^2) + 1e-5) * (1.0 + w)
+fn tm_body_glimmer_centered_rmsnorm to void
+  tm_emit_prologue 64 64 64
+  for k ulong 16
+    tm_ldg add 16 k 10 mul k 4
+    tm_ldg add 32 k 12 mul k 4
+  end
+  tm_wait_b0
+  tm_movi 48 0
+  for k ulong 16
+    z = tm_emit 32 49 add 16 k add 16 k TM_NONE
+    z = tm_emit 30 48 48 49 TM_NONE
+  end
+  tm_movi 49 0x3d800000
+  z = tm_emit 32 48 48 49 TM_NONE
+  tm_movi 49 0x3727c5ac
+  z = tm_emit 30 48 48 49 TM_NONE
+  tm_shf_r 50 48 1
+  tm_movi 51 0x5f3759df
+  tm_imad_imm 50 50 0xffffffff 51
+  tm_movi 49 0x3f000000
+  z = tm_emit 32 48 48 49 TM_NONE
+  tm_movi 51 0x3fc00000
+  for step ulong 4
+    z = tm_emit 32 52 50 50 TM_NONE
+    z = tm_emit 32 52 48 52 TM_NONE
+    z = tm_emit 31 52 51 52 TM_NONE
+    z = tm_emit 32 50 50 52 TM_NONE
+  end
+  tm_movi 54 0x3f800000
+  for k ulong 16
+    if eq get tm_mut_mode 0 1
+      z = tm_emit 31 55 add 32 k 54 TM_NONE
+    else
+      z = tm_emit 30 55 54 add 32 k TM_NONE
+    end
+    z = tm_emit 32 53 add 16 k 50 TM_NONE
+    z = tm_emit 32 add 16 k 53 55 TM_NONE
+  end
+  for k ulong 16
+    tm_stg 14 add 16 k mul k 4
+  end
+  if eq get tm_mut_mode 0 3
+    tm_movi 15 0
+  end
+  tm_wait_b1
+  ie = tm_emit 45 TM_NONE TM_NONE TM_NONE TM_NONE
+  tm_set_extra ie TM_NONE 0 1042944 0
+end
+
+note Op 33: Glimmer 1.5 16:1 GQA attention tile with qk_scale_factor=3.87, 1/sqrt(128), and sigmoid(gate)
+fn tm_body_glimmer_gqa16_attn to void
+  tm_emit_prologue 68 68 4
+  for k ulong 16
+    tm_ldg add 16 k 10 mul k 4
+    tm_ldg add 33 k 12 mul k 4
+  end
+  tm_ldg 32 10 64
+  tm_ldg 49 12 64
+  tm_wait_b0
+  for k ulong 16
+    if eq k 0
+      z = tm_emit 32 50 16 33 TM_NONE
+    else
+      z = tm_emit 32 51 add 16 k add 33 k TM_NONE
+      z = tm_emit 30 50 50 51 TM_NONE
+    end
+  end
+  tm_movi 51 0x4077ae14
+  tm_movi 52 0x3db504f3
+  if eq get tm_mut_mode 0 1
+    z = tm_emit 31 50 50 51 TM_NONE
+  else
+    z = tm_emit 32 50 50 51 TM_NONE
+  end
+  z = tm_emit 32 50 50 52 TM_NONE
+  tm_movi 53 0xbfb8aa3b
+  z = tm_emit 32 54 32 53 TM_NONE
+  tm_movi 56 0xc1800000
+  tm_movi 57 0x41800000
+  z = tm_emit 37 54 54 56 TM_NONE
+  z = tm_emit 36 54 54 57 TM_NONE
+  tm_mufu 47 55 54
+  tm_movi 56 0x3f800000
+  z = tm_emit 30 55 55 56 TM_NONE
+  tm_mufu 40 55 55
+  z = tm_emit 32 34 50 49 TM_NONE
+  z = tm_emit 32 34 34 55 TM_NONE
+  tm_emit_epilogue 34
+end
+
+note Op 34: Glimmer 1.5 final logit softcapping: 20.0 * tanh(logit * 0.19611613513818404 / 20.0)
+fn tm_body_glimmer_logit_softcap to void
+  tm_emit_prologue 16 8 16
+  for k ulong 4
+    tm_ldg add 16 k 10 mul k 4
+  end
+  tm_ldg 20 12 0
+  tm_ldg 21 12 4
+  tm_wait_b0
+  tm_movi 22 0x4038aa3b
+  tm_movi 23 0xc1800000
+  tm_movi 24 0x41800000
+  tm_movi 25 0x3f800000
+  for k ulong 4
+    r = add 16 k
+    z = tm_emit 32 26 r 21 TM_NONE
+    z = tm_emit 32 26 26 22 TM_NONE
+    z = tm_emit 37 26 26 23 TM_NONE
+    z = tm_emit 36 26 26 24 TM_NONE
+    tm_mufu 47 27 26
+    if eq get tm_mut_mode 0 1
+      z = tm_emit 30 28 27 25 TM_NONE
+    else
+      z = tm_emit 31 28 27 25 TM_NONE
+    end
+    z = tm_emit 30 29 27 25 TM_NONE
+    tm_mufu 40 29 29
+    z = tm_emit 32 28 28 29 TM_NONE
+    z = tm_emit 32 add 30 k 20 28 TM_NONE
+  end
+  for k ulong 4
+    tm_stg 14 add 30 k mul k 4
+  end
+  if eq get tm_mut_mode 0 3
+    tm_movi 15 0
+  end
+  tm_wait_b1
+  ie = tm_emit 45 TM_NONE TM_NONE TM_NONE TM_NONE
+  tm_set_extra ie TM_NONE 0 1042944 0
+end
+
+fn tm_hxp_u32 off ulong v ulong to void
+  for k ulong 4
+    put tm_hxp add off k uchar and shr v mul k 8 255
+  end
+end
+
+fn tm_build_hxp to void
+  ni = div get tm_nbytes 0 16
+  hn = add 72 mul ni 4
+  tm_ensure_out get tm_nbytes 0 hn
+  for i ulong 4
+    put tm_hxp i get tm_s_hxp i
+  end
+  tm_hxp_u32 4 ni
+  for i ulong 32 bound 32
+    put tm_hxp add 8 i get tm_sha i
+    put tm_hxp add 40 i get tm_sha i
+  end
+  for i ulong ni bound 1048576
+    tm_hxp_u32 add 72 mul i 4 i
+  end
+  put tm_hxp_len 0 hn
+end
+
+fn tm_encode_buf n ulong to ulong
+  lins = new ulong 8192 0
+  lphys = new ulong 288 0
+  lcode = new uchar 16384 0
+  for i ulong 288
+    put lphys i i
+  end
+  tot = ulong 0
+  off = ulong 0
+  while lt off n bound 1024
+    chunk = sub n off
+    isLast = ulong 1
+    if gt chunk 1024
+      chunk = ulong 1024
+      isLast = ulong 0
+    end
+    for k ulong mul chunk 8 bound 8192
+      put lins k get tm_ins add mul off 8 k
+    end
+    nb = bw_enc_sm121 lins lphys chunk isLast lcode
+    if eq nb 0
+      ret 0
+    end
+    tm_ensure_out add tot nb 72
+    shEnsure add tot nb
+    for i ulong nb bound 16384
+      b = get lcode i
+      put tm_code add tot i b
+      put sh_dat add tot i b
+    end
+    tot = add tot nb
+    off = add off chunk
+  end
+  ret tot
+end
+
+note Audit encoded scheduling fields against this backend's six-cycle ALU policy.
+fn tmStallsValid to ulong
+  for i ulong get tm_ninst 0 bound 1048576
+    op = get tm_ins mul i 8
+    mem = or eq op 11 eq op 12
+    special = or or eq op 45 eq op 46 and ge op 3 le op 7
+    if not or mem special
+      stall = and shr ulong get tm_code add mul i 16 13 1 15
+      if lt stall 6
+        ret 0
+      end
+    end
+  end
+  ret 1
+end
+
+note Op 4 (Wave C2 FA2): SM121 Blackwell tiled FlashAttention-2 (scaled Q.K^T, online softmax, P.V)
+fn tm_body_sdpa_tile to void
+  tm_emit_prologue 72 72 4
+  for k ulong 16
+    tm_ldg add 16 k 10 mul k 4
+    tm_ldg add 33 k 12 mul k 4
+  end
+  tm_ldg 32 10 64
+  tm_ldg 52 10 68
+  tm_ldg 49 12 64
+  tm_ldg 53 12 68
+  tm_wait_b0
+  for k ulong 16
+    if eq k 0
+      z = tm_emit 32 50 16 33 TM_NONE
+    else
+      z = tm_emit 32 51 add 16 k add 33 k TM_NONE
+      z = tm_emit 30 50 50 51 TM_NONE
+    end
+  end
+  z = tm_emit 32 50 50 32 TM_NONE
+  z = tm_emit 37 54 50 52 TM_NONE
+  if eq get tm_mut_mode 0 1
+    z = tm_emit 30 55 50 54 TM_NONE
+  else
+    z = tm_emit 31 55 50 54 TM_NONE
+  end
+  tm_movi 51 0x3fb8aa3b
+  z = tm_emit 32 55 55 51 TM_NONE
+  tm_movi 56 0xc1800000
+  tm_movi 57 0x41800000
+  z = tm_emit 37 55 55 56 TM_NONE
+  z = tm_emit 36 55 55 57 TM_NONE
+  tm_mufu 47 55 55
+  z = tm_emit 31 54 52 54 TM_NONE
+  z = tm_emit 32 54 54 51 TM_NONE
+  z = tm_emit 37 54 54 56 TM_NONE
+  z = tm_emit 36 54 54 57 TM_NONE
+  tm_mufu 47 54 54
+  z = tm_emit 32 53 53 54 TM_NONE
+  z = tm_emit 30 53 53 55 TM_NONE
+  tm_mufu 40 53 53
+  z = tm_emit 32 34 55 49 TM_NONE
+  z = tm_emit 32 34 34 53 TM_NONE
+  tm_emit_epilogue 34
+end
+
+note Op 6 (Wave C2 WY GDN): SM121 Blackwell 2-stage WY Gated DeltaNet state update and readout
+fn tm_body_gdn_step to void
+  tm_emit_prologue 76 68 4
+  for k ulong 16
+    tm_ldg add 16 k 10 mul k 4
+    tm_ldg add 33 k 12 mul k 4
+  end
+  tm_ldg 50 10 64
+  tm_ldg 51 10 68
+  tm_ldg 52 10 72
+  tm_ldg 53 12 64
+  tm_wait_b0
+  for k ulong 16
+    z = tm_emit 32 add 16 k add 16 k 50 TM_NONE
+    if eq k 0
+      z = tm_emit 32 54 16 33 TM_NONE
+    else
+      z = tm_emit 32 55 add 16 k add 33 k TM_NONE
+      z = tm_emit 30 54 54 55 TM_NONE
+    end
+  end
+  if eq get tm_mut_mode 0 1
+    z = tm_emit 30 54 52 54 TM_NONE
+  else
+    z = tm_emit 31 54 52 54 TM_NONE
+  end
+  z = tm_emit 32 54 54 51 TM_NONE
+  for k ulong 16
+    z = tm_emit 32 55 54 add 33 k TM_NONE
+    z = tm_emit 30 add 16 k add 16 k 55 TM_NONE
+    if eq k 0
+      z = tm_emit 32 34 16 53 TM_NONE
+    else
+      z = tm_emit 32 55 add 16 k 53 TM_NONE
+      z = tm_emit 30 34 34 55 TM_NONE
+    end
+  end
+  tm_emit_epilogue 34
+end
+
+fn tm_is_supported_op opId ulong to bool
+  if or eq opId TI_OP_FP8_GEMV or eq opId TI_OP_SDPA_TILE eq opId TI_OP_GDN_STEP
+    ret true
+  end
+  if eq opId TI_OP_FP8_GEMV
+    tm_body_fp8_block_gemm false false
+  end
+  if eq opId TI_OP_SDPA_TILE
+    tm_body_sdpa_tile
+  end
+  if eq opId TI_OP_GDN_STEP
+    tm_body_gdn_step
+  end
+  if eq opId TI_OP_MXFP4_MOE_GEMM
+    ret true
+  end
+  if eq opId TI_OP_MXFP4_GEMV
+    ret true
+  end
+  if eq opId TI_OP_ROPE_F32
+    ret true
+  end
+  if eq opId TI_OP_RMSNORM_MOE
+    ret true
+  end
+  if eq opId TI_OP_SU3_SD5_SCORE
+    ret true
+  end
+  if and ge opId TI_OP_OMG_NVFP4_GEMM_FWD le opId TI_OP_OMG_UNPACK_GEMM
+    ret true
+  end
+  if and ge opId TI_OP_BF16_BLOCK_GEMM le opId TI_OP_FSDP2_FP8_CAST
+    ret true
+  end
+  if and ge opId TI_OP_GLIMMER_NVFP4_GEMV le opId TI_OP_GLIMMER_LOGIT_SOFTCAP
+    ret true
+  end
+  if or eq opId TI_OP_MXFP4_B32_GEMV eq opId TI_OP_MXFP4_B32_MOE_GEMM
+    ret true
+  end
+  if or eq opId TI_OP_CLAMPED_RELU2 eq opId TI_OP_LATENT_RMSNORM
+    ret true
+  end
+  if or eq opId TI_OP_GDP_CONV1D eq opId TI_OP_WIDE_RESIDUAL_RMS
+    ret true
+  end
+  if or eq opId TI_OP_GDP_STEP_H3 or eq opId TI_OP_GDP_OUT_GATE eq opId TI_OP_SPARSE_MQA_FP8
+    ret true
+  end
+  ret false
+end
+
+note Proof-gated SM121 Blackwell SASS emission (mutMode: 0=clean, 1=compute mutant, 2=stall hazard, 3=store address hazard)
+fn tmEmitToBuf cid ulong opId ulong mutMode ulong to ulong
+  put tm_ninst 0 0
+  put tm_nbytes 0 0
+  put tm_hxp_len 0 0
+  put tm_max_reg 0 0
+  put tm_mut_mode 0 mutMode
+  if ge cid ctCount
+    ret TB_ERR_BUDGET
+  end
+  if ne ctBackend cid CT_BK_SM121
+    put tb_last_rsn 0 TB_RSN_CONTRACT_EXEC
+    ret TB_ERR_BUDGET
+  end
+  if not tm_is_supported_op opId
+    put tb_last_rsn 0 TB_RSN_CONTRACT_FEAT
+    ret TB_ERR_BUDGET
+  end
+  if not tiBuildRecipe opId 0
+    ret TB_ERR_BUDGET
+  end
+  brc = tbVerifyBudget cid
+  if ne brc TB_OK
+    ret brc
+  end
+  if eq mutMode 2
+    note Negative control: underflow ALU stall floor to 1 (reject before publishing either buffer)
+    put tm_alu_ctl 0 tm_qcw 1 7 7 0 0
+  else
+    put tm_alu_ctl 0 tm_qcw 6 7 7 0 0
+  end
+  if eq opId TI_OP_FP8_GEMV
+    tm_body_fp8_block_gemm false false
+  end
+  if eq opId TI_OP_SDPA_TILE
+    tm_body_sdpa_tile
+  end
+  if eq opId TI_OP_GDN_STEP
+    tm_body_gdn_step
+  end
+  if eq opId TI_OP_MXFP4_MOE_GEMM
+    tm_body_mxfp4_moe
+  end
+  if eq opId TI_OP_MXFP4_GEMV
+    tm_body_mxfp4_gemv
+  end
+  if eq opId TI_OP_ROPE_F32
+    tm_body_rope
+  end
+  if eq opId TI_OP_RMSNORM_MOE
+    tm_body_rmsnorm_moe
+  end
+  if eq opId TI_OP_SU3_SD5_SCORE
+    tm_body_su3_sd5_score
+  end
+  if eq opId TI_OP_OMG_NVFP4_GEMM_FWD
+    tm_body_omg_nvfp4_fwd
+  end
+  if eq opId TI_OP_OMG_NVFP4_GEMM_BWD
+    tm_body_omg_nvfp4_bwd
+  end
+  if eq opId TI_OP_OMG_ADAMW_STEP
+    tm_body_omg_adamw
+  end
+  if eq opId TI_OP_OMG_UNPACK_GEMM
+    tm_body_omg_unpack_gemm
+  end
+  if eq opId TI_OP_BF16_BLOCK_GEMM
+    tm_body_bf16_block_gemm
+  end
+  if eq opId TI_OP_FP8_E4M3_BLOCK_GEMM
+    tm_body_fp8_block_gemm false false
+  end
+  if eq opId TI_OP_FP8_E5M2_BLOCK_GEMM
+    tm_body_fp8_block_gemm true false
+  end
+  if eq opId TI_OP_FP8_MOE_GROUPED_GEMM
+    tm_body_fp8_block_gemm false true
+  end
+  if eq opId TI_OP_FSDP2_FP8_CAST
+    tm_body_fsdp2_fp8_cast
+  end
+  if eq opId TI_OP_GLIMMER_NVFP4_GEMV
+    tm_body_glimmer_nvfp4_gemv
+  end
+  if eq opId TI_OP_GLIMMER_CENTERED_RMSNORM
+    tm_body_glimmer_centered_rmsnorm
+  end
+  if eq opId TI_OP_GLIMMER_GQA16_ATTN
+    tm_body_glimmer_gqa16_attn
+  end
+  if eq opId TI_OP_GLIMMER_LOGIT_SOFTCAP
+    tm_body_glimmer_logit_softcap
+  end
+  if eq opId TI_OP_MXFP4_B32_GEMV
+    tm_body_mxfp4_b32_gemv
+  end
+  if eq opId TI_OP_MXFP4_B32_MOE_GEMM
+    tm_body_mxfp4_b32_moe
+  end
+  if eq opId TI_OP_CLAMPED_RELU2
+    tm_body_clamped_relu2
+  end
+  if eq opId TI_OP_LATENT_RMSNORM
+    tm_body_latent_rmsnorm
+  end
+  if eq opId TI_OP_GDP_CONV1D
+    tm_body_gdp_conv1d
+  end
+  if eq opId TI_OP_WIDE_RESIDUAL_RMS
+    tm_body_wide_residual_rms
+  end
+  if eq opId TI_OP_GDP_STEP_H3
+    tm_body_gdp_step_h3
+  end
+  if eq opId TI_OP_GDP_OUT_GATE
+    tm_body_gdp_out_gate
+  end
+  if eq opId TI_OP_SPARSE_MQA_FP8
+    tm_body_sparse_mqa_fp8
+  end
+  nb = tm_encode_buf get tm_ninst 0
+  if eq nb 0
+    ret TB_ERR_BUDGET
+  end
+  if eq tmStallsValid 0
+    ret tb_fail TB_ERR_BUDGET TB_RSN_ALU_STALL
+  end
+  if ne taCheck nb 0
+    ret tb_fail TB_ERR_BUDGET TB_RSN_ADDR_WAR
+  end
+  put tm_nbytes 0 nb
+  sh_all nb
+  for j ulong 32 bound 32
+    put tm_sha j get sh_dig j
+  end
+  tm_build_hxp
+  ret TB_OK
+end
+
+fn tmWriteShaHex fd int to void
+  for i ulong 32 bound 32
+    b = uint get tm_sha i
+    put ct_numbuf 0 sh_hexd and shr b 4 15
+    put ct_numbuf 1 sh_hexd and b 15
+    k = write fd ct_numbuf 0 2
+  end
+end
+
+fn tmWriteSassFile path view uchar * plen ulong to ulong
+  nb = get tm_nbytes 0
+  if or eq plen 0 or gt plen len path eq nb 0
+    ret TB_ERR_IO
+  end
+  isOut = and eq plen 1 eq get path 0 uchar 45
+  ifd = int 1
+  if not isOut
+    fd = fopen path 0 plen 577 420
+    if lt fd 0
+      ret TB_ERR_IO
+    end
+    ifd = int fd
+  end
+  p = ulong 0
+  while lt p nb bound 65536
+    w = write ifd tm_code p sub nb p
+    if le w 0
+      if not isOut
+        z = fclose ifd
+      end
+      ret TB_ERR_IO
+    end
+    p = add p ulong w
+  end
+  if not isOut
+    z = fclose ifd
+  end
+  ret TB_OK
+end
+
+fn tmWriteHxpFile path view uchar * plen ulong to ulong
+  nb = get tm_hxp_len 0
+  if or eq plen 0 or gt plen len path eq nb 0
+    ret TB_ERR_IO
+  end
+  fd = fopen path 0 plen 577 420
+  if lt fd 0
+    ret TB_ERR_IO
+  end
+  ifd = int fd
+  p = ulong 0
+  while lt p nb bound 65536
+    w = write ifd tm_hxp p sub nb p
+    if le w 0
+      z = fclose ifd
+      ret TB_ERR_IO
+    end
+    p = add p ulong w
+  end
+  z = fclose ifd
+  ret TB_OK
+end

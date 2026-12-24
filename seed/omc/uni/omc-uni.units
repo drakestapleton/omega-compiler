@@ -1,0 +1,105 @@
+# One composition for omc and omgc. Keep the Rung-5 core frozen.
+# Format: <mode> <repo-relative-path>
+#   omc-host  : first unit only. Embed the core with a 256 MiB host stack for the parser.
+#   omc-core  : embed the core with the standard stack for other consumers
+#   omgc-core : host stack, private RV64 calls and W^X lowering
+#   chip-sm121: embed the checked target row for the omgc compatibility CLI
+#   source:NAME: embed the named source as a literal for program generation
+#   raw       : embed Pure OM-2 library or entry unit (strips bare om2 directive lines)
+#   tile-unit : embed gpu/tile/encoder/xe unit with collision-free cu_ short-name transforms
+omgc-core seed/omc/omc.om
+raw gpu/tile/sha256_dyn.om
+raw seed/ng/infix/infix_front.om
+raw apps/om-mod/om_mod_lib.om
+raw seed/ng/target/target_desc.om
+raw seed/ng/target/chips_tsv.om
+raw seed/ng/target/regalloc.om
+raw seed/ng/src/ir.om
+raw seed/ng/src/opt.om
+raw seed/ng/egraph/ir_egraph.om
+tile-unit om/encoder/bw_enc_sm121.om
+raw gpu/tile/ir.om
+tile-unit gpu/tile/omg_strand.om
+raw gpu/tile/budget.om
+tile-unit gpu/tile/chip_cache.om
+tile-unit gpu/tile/physics.om
+tile-unit gpu/tile/synth.om
+tile-unit gpu/tile/emit_spv.om
+tile-unit gpu/intel/xe/verify/xe_model.om
+tile-unit gpu/intel/xe/verify/xe_decode.om
+tile-unit gpu/intel/xe/verify/xe_dpas.om
+tile-unit gpu/intel/xe/verify/xe_swsb.om
+tile-unit gpu/intel/xe/verify/xe_evp_bind.om
+tile-unit gpu/tile/emit_xe.om
+tile-unit gpu/tile/sm121_addresses.om
+tile-unit gpu/tile/emit_sm121.om
+tile-unit gpu/tile/discovery/orders.om
+tile-unit gpu/tile/sm90_kern.om
+tile-unit gpu/tile/emit_sm90.om
+tile-unit gpu/tile/emit_a64.om
+tile-unit gpu/tile/emit_wgsl.om
+raw seed/oxir/ox_lib.om
+raw seed/ng/om3/om3_lib.om
+raw seed/ng/om4/om4_lib.om
+raw core/physis/types.om
+raw core/physis/units.om
+raw core/physis/intervals.om
+raw core/physis/witness.om
+raw core/physis/forward.om
+raw core/physis/inverse.om
+raw core/physis/barrier.om
+raw realizer/dsl/dsl_units.om
+raw realizer/dsl/dsl_fsm.om
+raw realizer/dsl/dsl_front_lib.om
+raw seed/stablehlo/shlo_front_lib.om
+raw seed/wasm/irwasm_lib.om
+raw seed/stablehlo/irstablehlo_lib.om
+raw seed/nki/irnki_lib.om
+raw seed/rv64/rv64_lib.om
+raw gpu/amd/gfx942/hsaco_lib.om
+raw seed/spirv/irspirv_lib.om
+raw seed/omc/uni/uni_cli.om
+chip-sm121 seed/ng/target/chips.tsv
+raw gpu/tile/omgs_recipe.om
+raw gpu/tile/omgc_core.om
+raw gpu/tile/omgc_host.om
+raw gpu/tile/omgc_wx.om
+raw gpu/tile/omgc_rv64_front.om
+raw gpu/tile/omgc_rv64.om
+raw gpu/tile/omgc_native.om
+source:gp_src_fr core/flow/reference.om
+source:gp_src_ft core/flow/transition.om
+source:gp_src_common gpu/tile/discovery/g9/common.om
+source:gp_src_executor gpu/tile/discovery/g9/executor.om
+source:gp_src_topology gpu/tile/discovery/g9/topology.om
+source:gp_src_residual gpu/tile/discovery/g9/residual.om
+source:gp_src_checker gpu/tile/discovery/g9/checker.om
+raw gpu/tile/discovery/g9/input.om
+raw gpu/tile/discovery/g9/tree.om
+raw gpu/tile/discovery/g9/generate.om
+raw gpu/tile/model/inventory.om
+raw gpu/tile/model/compiler.om
+raw train/forge/memc/io.om
+raw train/forge/memc/fit.om
+raw train/forge/memc/a64.om
+raw train/forge/memc/elf.om
+raw train/forge/memc/mix.om
+raw train/forge/memc/mix_a64.om
+raw train/forge/memc/object.om
+raw train/forge/memc/link.om
+raw train/forge/memc/ans.om
+raw train/forge/memc/ans_x86.om
+raw train/forge/memc/ans_a64.om
+raw train/forge/memc/ans_link.om
+raw train/forge/memc/mix_scan.om
+raw train/forge/memc/portable.om
+raw train/forge/memc/ans_om.om
+raw train/forge/memc/main.om
+raw gpu/tile/omgc.om
+raw seed/omc/uni/uni_dispatch.om
+raw seed/omc/uni/uni_ir.om
+raw seed/omc/uni/uni_dialects.om
+raw seed/omc/uni/uni_targets.om
+raw seed/omc/uni/uni_gpu.om
+raw seed/omc/uni/uni_mix.om
+raw seed/omc/uni/uni_main.om

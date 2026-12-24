@@ -1,0 +1,792 @@
+note SPDX-License-Identifier: MIT
+note Copyright (c) 2026 Drake Stapleton <drake@aienos.com>
+note seed/omc/uni/uni_cli.om: Pure OM-2 CLI flag & subcommand parser for Unified Rung-6 omc.
+note Library unit (no om2 header, no fn main; all top-level symbols prefixed uc_ / UC_).
+note Zero args preserves classic stdin->stdout compilation with zero overrides.
+note Unknown flags or malformed values fail closed with exit 2 and stderr diagnostic.
+
+const UC_OK ulong 0
+const UC_ERR ulong 2
+
+const UC_TGT_NONE ulong 0
+const UC_TGT_A64LINUX ulong 1
+const UC_TGT_A64MACOS ulong 2
+const UC_TGT_A64EFI ulong 3
+const UC_TGT_X86LINUX ulong 4
+const UC_TGT_X86EFI ulong 5
+const UC_TGT_WASM ulong 6
+const UC_TGT_STABLEHLO ulong 7
+const UC_TGT_NKI ulong 8
+const UC_TGT_RV64 ulong 9
+const UC_TGT_SM121 ulong 10
+const UC_TGT_SM90 ulong 11
+const UC_TGT_INTEL_XE ulong 12
+const UC_TGT_SPIRV ulong 13
+const UC_TGT_WGSL ulong 14
+const UC_TGT_GFX942 ulong 15
+const UC_TGT_TILE_A64 ulong 16
+
+const UC_MODE_AUTO ulong 0
+const UC_MODE_OM1 ulong 1
+const UC_MODE_OM2 ulong 2
+const UC_MODE_OMI ulong 3
+const UC_MODE_OMMOD ulong 4
+const UC_MODE_OIR ulong 5
+const UC_MODE_OXIR ulong 6
+const UC_MODE_TILE ulong 7
+const UC_MODE_OM3 ulong 8
+const UC_MODE_OM4 ulong 9
+const UC_MODE_LANG_STRAND ulong 10
+const UC_MODE_MLIR ulong 11
+
+const UC_MOD_NONE ulong 0
+const UC_MOD_BUNDLE ulong 1
+const UC_MOD_KEY ulong 2
+const UC_MOD_SEAL ulong 3
+const UC_MOD_VERIFY ulong 4
+
+note uc_st layout:
+note   0 = target_id (UC_TGT_*)
+note   1 = mode_id (UC_MODE_*)
+note   2 = mod_cmd (UC_MOD_*)
+note   3 = has_out (0/1)
+note   4 = out_len
+note   5 = has_cache (0/1)
+note   6 = cache_len
+note   7 = pos_cnt (count of positional argv indices in uc_pos for om-mod subcommands)
+note   8 = argc
+note   9 = has_chip (0/1)
+note  10 = chip_len
+note  11 = has_chips (0/1)
+note  12 = chips_len
+note  13 = has_op (0/1)
+note  14 = op_len
+note  15 = has_cert (0/1)
+note  16 = cert_len
+note  17 = flag_opt (0/1 for --opt)
+note  18 = flag_egraph (0/1 for --egraph)
+note  19 = flag_sem_id (0/1 for --sem-id)
+note  20 = flag_emit_om2 (0/1 for --emit-om2)
+note  21 = has_n (0/1 for --n <u64>)
+note  22 = n_val (u64 tensor length for stablehlo)
+note  23 = has_fn (0/1 for --fn <name>)
+note  24 = fn_len (length of --fn name in uc_fn)
+note  25 = flag_f32 (0/1 for --f32 lane mode in nki)
+note  26 = has_hxp (0/1 for --hxp <path>)
+note  27 = hxp_len
+note  28 = has_memo (0/1 for --memo <dir>)
+note  29 = memo_len
+note  30 = mut_flag (0=none, 1=--mutant, 2=--mutant-stall)
+note  31 = flag_hex (0/1 for --hex)
+note  32 = flag_close_loop (0/1 for --close-loop)
+global uc_st ulong 40
+global uc_pos ulong 256
+global uc_out uchar 1024
+global uc_cache uchar 1024
+global uc_chip uchar 64
+global uc_chips uchar 1024
+global uc_op uchar 64
+global uc_cert uchar 1024
+global uc_hxp uchar 1024
+global uc_memo uchar 1024
+global uc_fn uchar 128
+global uc_arg uchar 1024
+
+text uc_f_target "--target"
+text uc_f_mode "--mode"
+text uc_f_out "--out"
+text uc_f_cache "--cache"
+text uc_f_chip "--chip"
+text uc_f_chips "--chips"
+text uc_f_op "--op"
+text uc_f_cert "--cert"
+text uc_f_opt "--opt"
+text uc_f_egraph "--egraph"
+text uc_f_semid "--sem-id"
+text uc_f_emit_om2 "--emit-om2"
+text uc_f_n "--n"
+text uc_f_fn "--fn"
+text uc_f_f32 "--f32"
+text uc_f_hxp "--hxp"
+text uc_f_memo "--memo"
+text uc_f_mutant "--mutant"
+text uc_f_mutst "--mutant-stall"
+text uc_f_hex "--hex"
+text uc_f_cloop "--close-loop"
+
+text uc_t_a64linux "a64linux"
+text uc_t_a64macos "a64macos"
+text uc_t_a64efi "a64efi"
+text uc_t_x86linux "x86linux"
+text uc_t_x86efi "x86efi"
+text uc_t_wasm "wasm"
+text uc_t_stablehlo "stablehlo"
+text uc_t_nki "nki"
+text uc_t_rv64 "rv64"
+text uc_t_sm121 "sm121"
+text uc_t_sm90 "sm90"
+text uc_t_intel_xe "intel-xe"
+text uc_t_xe "xe"
+text uc_t_spirv "spirv"
+text uc_t_spv "spv"
+text uc_t_wgsl "wgsl"
+text uc_t_gfx942 "gfx942"
+text uc_t_amd_gfx942 "amd-gfx942"
+text uc_t_tile_a64 "tile-a64"
+
+text uc_m_auto "auto"
+text uc_m_om1 "om1"
+text uc_m_om2 "om2"
+text uc_m_omi "omi"
+text uc_m_ommod "om-mod"
+text uc_m_oir "oir"
+text uc_m_oxir "oxir"
+text uc_m_tile "tile"
+text uc_m_om3 "om3"
+text uc_m_om4 "om4"
+text uc_m_lstrand "lang-strand"
+text uc_m_mlir "mlir"
+
+text uc_c_bundle "bundle"
+text uc_c_key "key"
+text uc_c_seal "seal"
+text uc_c_verify "verify"
+
+text uc_e_arg "omc: unknown flag or argument\n"
+text uc_e_tgt "omc: invalid or missing --target value (expected a64linux|a64macos|a64efi|x86linux|x86efi|wasm|stablehlo|nki|rv64|sm121|sm90|intel-xe|spirv|wgsl|gfx942|tile-a64)\n"
+text uc_e_mode "omc: invalid or missing --mode value (expected auto|om1|om2|omi|om-mod|oir|oxir|tile|om3|om4|lang-strand|mlir)\n"
+text uc_e_out "omc: missing or invalid --out path\n"
+text uc_e_cache "omc: missing or invalid --cache path\n"
+text uc_e_chip "omc: missing or invalid --chip value\n"
+text uc_e_chips "omc: missing or invalid --chips path\n"
+text uc_e_op "omc: missing or invalid --op value\n"
+text uc_e_cert "omc: missing or invalid --cert path\n"
+text uc_e_n "omc: missing or invalid --n value (expected unsigned integer)\n"
+text uc_e_fn "omc: missing or invalid --fn value\n"
+text uc_e_hxp "omc: missing or invalid --hxp path\n"
+text uc_e_memo "omc: missing or invalid --memo directory\n"
+
+fn uc_fail u_msg view uchar * to ulong
+  u_w = write 2 u_msg 0 len u_msg
+  ret UC_ERR
+end
+
+fn uc_eq u_al ulong u_pat view uchar * to bool
+  if ne u_al len u_pat
+    ret false
+  end
+  for u_i ulong u_al bound 1024
+    if ne get uc_arg u_i get u_pat u_i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn uc_is_flag2 u_al ulong to bool
+  if lt u_al 2
+    ret false
+  end
+  if ne get uc_arg 0 45
+    ret false
+  end
+  if ne get uc_arg 1 45
+    ret false
+  end
+  ret true
+end
+
+fn uc_parse_target u_l ulong to ulong
+  if uc_eq u_l uc_t_a64linux
+    ret UC_TGT_A64LINUX
+  end
+  if uc_eq u_l uc_t_a64macos
+    ret UC_TGT_A64MACOS
+  end
+  if uc_eq u_l uc_t_a64efi
+    ret UC_TGT_A64EFI
+  end
+  if uc_eq u_l uc_t_x86linux
+    ret UC_TGT_X86LINUX
+  end
+  if uc_eq u_l uc_t_x86efi
+    ret UC_TGT_X86EFI
+  end
+  if uc_eq u_l uc_t_wasm
+    ret UC_TGT_WASM
+  end
+  if uc_eq u_l uc_t_stablehlo
+    ret UC_TGT_STABLEHLO
+  end
+  if uc_eq u_l uc_t_nki
+    ret UC_TGT_NKI
+  end
+  if uc_eq u_l uc_t_rv64
+    ret UC_TGT_RV64
+  end
+  if uc_eq u_l uc_t_sm121
+    ret UC_TGT_SM121
+  end
+  if uc_eq u_l uc_t_sm90
+    ret UC_TGT_SM90
+  end
+  if or uc_eq u_l uc_t_intel_xe uc_eq u_l uc_t_xe
+    ret UC_TGT_INTEL_XE
+  end
+  if or uc_eq u_l uc_t_spirv uc_eq u_l uc_t_spv
+    ret UC_TGT_SPIRV
+  end
+  if uc_eq u_l uc_t_wgsl
+    ret UC_TGT_WGSL
+  end
+  if or uc_eq u_l uc_t_gfx942 uc_eq u_l uc_t_amd_gfx942
+    ret UC_TGT_GFX942
+  end
+  if uc_eq u_l uc_t_tile_a64
+    ret UC_TGT_TILE_A64
+  end
+  ret UC_TGT_NONE
+end
+
+fn uc_is_m4_target u_tid ulong to bool
+  if and ge u_tid UC_TGT_WASM le u_tid UC_TGT_RV64
+    ret true
+  end
+  ret false
+end
+
+fn uc_is_m5_target u_tid ulong to bool
+  if and ge u_tid UC_TGT_SM121 le u_tid UC_TGT_TILE_A64
+    ret true
+  end
+  ret false
+end
+
+fn uc_is_oir_target u_tid ulong to bool
+  if uc_is_m4_target u_tid
+    ret true
+  end
+  if eq u_tid UC_TGT_SPIRV
+    ret true
+  end
+  ret false
+end
+
+fn uc_parse_mode u_l ulong to ulong
+  if uc_eq u_l uc_m_auto
+    ret UC_MODE_AUTO
+  end
+  if uc_eq u_l uc_m_om1
+    ret UC_MODE_OM1
+  end
+  if uc_eq u_l uc_m_om2
+    ret UC_MODE_OM2
+  end
+  if uc_eq u_l uc_m_omi
+    ret UC_MODE_OMI
+  end
+  if uc_eq u_l uc_m_ommod
+    ret UC_MODE_OMMOD
+  end
+  if uc_eq u_l uc_m_oir
+    ret UC_MODE_OIR
+  end
+  if uc_eq u_l uc_m_oxir
+    ret UC_MODE_OXIR
+  end
+  if uc_eq u_l uc_m_tile
+    ret UC_MODE_TILE
+  end
+  if uc_eq u_l uc_m_om3
+    ret UC_MODE_OM3
+  end
+  if uc_eq u_l uc_m_om4
+    ret UC_MODE_OM4
+  end
+  if uc_eq u_l uc_m_lstrand
+    ret UC_MODE_LANG_STRAND
+  end
+  if uc_eq u_l uc_m_mlir
+    ret UC_MODE_MLIR
+  end
+  ret 99
+end
+
+fn uc_parse_modcmd u_l ulong to ulong
+  if uc_eq u_l uc_c_bundle
+    ret UC_MOD_BUNDLE
+  end
+  if uc_eq u_l uc_c_key
+    ret UC_MOD_KEY
+  end
+  if uc_eq u_l uc_c_seal
+    ret UC_MOD_SEAL
+  end
+  if uc_eq u_l uc_c_verify
+    ret UC_MOD_VERIFY
+  end
+  ret UC_MOD_NONE
+end
+
+fn uc_store_out u_l ulong to void
+  for u_i ulong u_l bound 1024
+    put uc_out u_i get uc_arg u_i
+  end
+  put uc_st 3 1
+  put uc_st 4 u_l
+end
+
+fn uc_store_cache u_l ulong to void
+  for u_i ulong u_l bound 1024
+    put uc_cache u_i get uc_arg u_i
+  end
+  put uc_st 5 1
+  put uc_st 6 u_l
+end
+
+fn uc_take_out u_idx ulong u_ac ulong to ulong
+  if ge u_idx u_ac
+    ret uc_fail uc_e_out
+  end
+  u_vl0 = argread u_idx uc_arg 0 1024
+  if le u_vl0 0
+    ret uc_fail uc_e_out
+  end
+  u_vl = ulong u_vl0
+  if gt u_vl 1024
+    ret uc_fail uc_e_out
+  end
+  uc_store_out u_vl
+  ret UC_OK
+end
+
+fn uc_take_cache u_idx ulong u_ac ulong to ulong
+  if ge u_idx u_ac
+    ret uc_fail uc_e_cache
+  end
+  u_vl0 = argread u_idx uc_arg 0 1024
+  if le u_vl0 0
+    ret uc_fail uc_e_cache
+  end
+  u_vl = ulong u_vl0
+  if gt u_vl 1024
+    ret uc_fail uc_e_cache
+  end
+  uc_store_cache u_vl
+  ret UC_OK
+end
+
+fn uc_take_target u_idx ulong u_ac ulong to ulong
+  if ge u_idx u_ac
+    ret uc_fail uc_e_tgt
+  end
+  u_vl0 = argread u_idx uc_arg 0 1024
+  if le u_vl0 0
+    ret uc_fail uc_e_tgt
+  end
+  u_tid = uc_parse_target ulong u_vl0
+  if eq u_tid UC_TGT_NONE
+    ret uc_fail uc_e_tgt
+  end
+  put uc_st 0 u_tid
+  ret UC_OK
+end
+
+fn uc_take_mode u_idx ulong u_ac ulong to ulong
+  if ge u_idx u_ac
+    ret uc_fail uc_e_mode
+  end
+  u_vl0 = argread u_idx uc_arg 0 1024
+  if le u_vl0 0
+    ret uc_fail uc_e_mode
+  end
+  u_mid = uc_parse_mode ulong u_vl0
+  if eq u_mid 99
+    ret uc_fail uc_e_mode
+  end
+  put uc_st 1 u_mid
+  ret UC_OK
+end
+
+fn uc_take_chip u_idx ulong u_ac ulong to ulong
+  if ge u_idx u_ac
+    ret uc_fail uc_e_chip
+  end
+  u_vl0 = argread u_idx uc_arg 0 1024
+  if le u_vl0 0
+    ret uc_fail uc_e_chip
+  end
+  u_vl = ulong u_vl0
+  if gt u_vl 63
+    ret uc_fail uc_e_chip
+  end
+  for u_i ulong u_vl bound 64
+    put uc_chip u_i get uc_arg u_i
+  end
+  put uc_st 9 1
+  put uc_st 10 u_vl
+  ret UC_OK
+end
+
+fn uc_take_chips u_idx ulong u_ac ulong to ulong
+  if ge u_idx u_ac
+    ret uc_fail uc_e_chips
+  end
+  u_vl0 = argread u_idx uc_arg 0 1024
+  if le u_vl0 0
+    ret uc_fail uc_e_chips
+  end
+  u_vl = ulong u_vl0
+  if gt u_vl 1024
+    ret uc_fail uc_e_chips
+  end
+  for u_i ulong u_vl bound 1024
+    put uc_chips u_i get uc_arg u_i
+  end
+  put uc_st 11 1
+  put uc_st 12 u_vl
+  ret UC_OK
+end
+
+fn uc_take_op u_idx ulong u_ac ulong to ulong
+  if ge u_idx u_ac
+    ret uc_fail uc_e_op
+  end
+  u_vl0 = argread u_idx uc_arg 0 1024
+  if le u_vl0 0
+    ret uc_fail uc_e_op
+  end
+  u_vl = ulong u_vl0
+  if gt u_vl 63
+    ret uc_fail uc_e_op
+  end
+  for u_i ulong u_vl bound 64
+    put uc_op u_i get uc_arg u_i
+  end
+  put uc_st 13 1
+  put uc_st 14 u_vl
+  ret UC_OK
+end
+
+fn uc_take_cert u_idx ulong u_ac ulong to ulong
+  if ge u_idx u_ac
+    ret uc_fail uc_e_cert
+  end
+  u_vl0 = argread u_idx uc_arg 0 1024
+  if le u_vl0 0
+    ret uc_fail uc_e_cert
+  end
+  u_vl = ulong u_vl0
+  if gt u_vl 1024
+    ret uc_fail uc_e_cert
+  end
+  for u_i ulong u_vl bound 1024
+    put uc_cert u_i get uc_arg u_i
+  end
+  put uc_st 15 1
+  put uc_st 16 u_vl
+  ret UC_OK
+end
+
+fn uc_take_n u_idx ulong u_ac ulong to ulong
+  if ge u_idx u_ac
+    ret uc_fail uc_e_n
+  end
+  u_vl0 = argread u_idx uc_arg 0 1024
+  if le u_vl0 0
+    ret uc_fail uc_e_n
+  end
+  u_vl = ulong u_vl0
+  if gt u_vl 20
+    ret uc_fail uc_e_n
+  end
+  u_v = ulong 0
+  for u_i ulong u_vl bound 32
+    u_c = get uc_arg u_i
+    if or lt u_c 48 gt u_c 57
+      ret uc_fail uc_e_n
+    end
+    u_d = ulong sub u_c 48
+    if or gt u_v 1844674407370955161 and eq u_v 1844674407370955161 gt u_d 5
+      ret uc_fail uc_e_n
+    end
+    u_v = add mul u_v 10 u_d
+  end
+  put uc_st 21 1
+  put uc_st 22 u_v
+  ret UC_OK
+end
+
+fn uc_take_fn u_idx ulong u_ac ulong to ulong
+  if ge u_idx u_ac
+    ret uc_fail uc_e_fn
+  end
+  u_vl0 = argread u_idx uc_arg 0 1024
+  if le u_vl0 0
+    ret uc_fail uc_e_fn
+  end
+  u_vl = ulong u_vl0
+  if gt u_vl 127
+    ret uc_fail uc_e_fn
+  end
+  for u_i ulong u_vl bound 128
+    put uc_fn u_i get uc_arg u_i
+  end
+  put uc_st 23 1
+  put uc_st 24 u_vl
+  ret UC_OK
+end
+
+fn uc_take_hxp u_idx ulong u_ac ulong to ulong
+  if ge u_idx u_ac
+    ret uc_fail uc_e_hxp
+  end
+  u_vl0 = argread u_idx uc_arg 0 1024
+  if le u_vl0 0
+    ret uc_fail uc_e_hxp
+  end
+  u_vl = ulong u_vl0
+  if gt u_vl 1024
+    ret uc_fail uc_e_hxp
+  end
+  for u_i ulong u_vl bound 1024
+    put uc_hxp u_i get uc_arg u_i
+  end
+  put uc_st 26 1
+  put uc_st 27 u_vl
+  ret UC_OK
+end
+
+fn uc_take_memo u_idx ulong u_ac ulong to ulong
+  if ge u_idx u_ac
+    ret uc_fail uc_e_memo
+  end
+  u_vl0 = argread u_idx uc_arg 0 1024
+  if le u_vl0 0
+    ret uc_fail uc_e_memo
+  end
+  u_vl = ulong u_vl0
+  if gt u_vl 1024
+    ret uc_fail uc_e_memo
+  end
+  for u_i ulong u_vl bound 1024
+    put uc_memo u_i get uc_arg u_i
+  end
+  put uc_st 28 1
+  put uc_st 29 u_vl
+  ret UC_OK
+end
+
+note uc_try_ir_flag: returns 0=not matched, 1=matched 1-arg bool flag, 2=matched 2-arg val flag, 99=error
+fn uc_try_ir_flag u_l ulong u_i ulong u_ac ulong to ulong
+  if uc_eq u_l uc_f_chip
+    if ne uc_take_chip add u_i 1 u_ac UC_OK
+      ret 99
+    end
+    ret 2
+  end
+  if uc_eq u_l uc_f_chips
+    if ne uc_take_chips add u_i 1 u_ac UC_OK
+      ret 99
+    end
+    ret 2
+  end
+  if uc_eq u_l uc_f_op
+    if ne uc_take_op add u_i 1 u_ac UC_OK
+      ret 99
+    end
+    ret 2
+  end
+  if uc_eq u_l uc_f_cert
+    if ne uc_take_cert add u_i 1 u_ac UC_OK
+      ret 99
+    end
+    ret 2
+  end
+  if uc_eq u_l uc_f_n
+    if ne uc_take_n add u_i 1 u_ac UC_OK
+      ret 99
+    end
+    ret 2
+  end
+  if uc_eq u_l uc_f_fn
+    if ne uc_take_fn add u_i 1 u_ac UC_OK
+      ret 99
+    end
+    ret 2
+  end
+  if uc_eq u_l uc_f_opt
+    put uc_st 17 1
+    ret 1
+  end
+  if uc_eq u_l uc_f_egraph
+    put uc_st 18 1
+    ret 1
+  end
+  if uc_eq u_l uc_f_semid
+    put uc_st 19 1
+    ret 1
+  end
+  if uc_eq u_l uc_f_emit_om2
+    put uc_st 20 1
+    ret 1
+  end
+  if uc_eq u_l uc_f_f32
+    put uc_st 25 1
+    ret 1
+  end
+  if uc_eq u_l uc_f_hxp
+    if ne uc_take_hxp add u_i 1 u_ac UC_OK
+      ret 99
+    end
+    ret 2
+  end
+  if uc_eq u_l uc_f_memo
+    if ne uc_take_memo add u_i 1 u_ac UC_OK
+      ret 99
+    end
+    ret 2
+  end
+  if uc_eq u_l uc_f_mutant
+    put uc_st 30 1
+    ret 1
+  end
+  if uc_eq u_l uc_f_mutst
+    put uc_st 30 2
+    ret 1
+  end
+  if uc_eq u_l uc_f_hex
+    put uc_st 31 1
+    ret 1
+  end
+  if uc_eq u_l uc_f_cloop
+    put uc_st 32 1
+    ret 1
+  end
+  ret 0
+end
+
+fn uc_parse_subflags u_start ulong u_ac ulong to ulong
+  u_i = u_start
+  u_pc = ulong 0
+  while lt u_i u_ac bound 256
+    u_l0 = argread u_i uc_arg 0 1024
+    if le u_l0 0
+      ret uc_fail uc_e_arg
+    end
+    u_l = ulong u_l0
+    if uc_eq u_l uc_f_cache
+      u_rc = uc_take_cache add u_i 1 u_ac
+      if ne u_rc UC_OK
+        ret u_rc
+      end
+      u_i = add u_i 2
+      continue
+    end
+    if uc_eq u_l uc_f_out
+      u_rc = uc_take_out add u_i 1 u_ac
+      if ne u_rc UC_OK
+        ret u_rc
+      end
+      u_i = add u_i 2
+      continue
+    end
+    if uc_eq u_l uc_f_target
+      u_rc = uc_take_target add u_i 1 u_ac
+      if ne u_rc UC_OK
+        ret u_rc
+      end
+      u_i = add u_i 2
+      continue
+    end
+    if uc_is_flag2 u_l
+      ret uc_fail uc_e_arg
+    end
+    if ge u_pc 256
+      ret uc_fail uc_e_arg
+    end
+    put uc_pos u_pc u_i
+    u_pc = add u_pc 1
+    u_i = add u_i 1
+  end
+  put uc_st 7 u_pc
+  ret UC_OK
+end
+
+fn uc_parse to ulong
+  for u_k ulong 40
+    put uc_st u_k 0
+  end
+  u_ac0 = argcnt
+  if le u_ac0 1
+    put uc_st 8 1
+    ret UC_OK
+  end
+  u_ac = ulong u_ac0
+  put uc_st 8 u_ac
+  u_i = ulong 1
+  u_saw_mod = ulong 0
+  while lt u_i u_ac bound 256
+    u_l0 = argread u_i uc_arg 0 1024
+    if le u_l0 0
+      ret uc_fail uc_e_arg
+    end
+    u_l = ulong u_l0
+    if uc_eq u_l uc_f_target
+      u_rc = uc_take_target add u_i 1 u_ac
+      if ne u_rc UC_OK
+        ret u_rc
+      end
+      u_i = add u_i 2
+      continue
+    end
+    if uc_eq u_l uc_f_mode
+      u_rc = uc_take_mode add u_i 1 u_ac
+      if ne u_rc UC_OK
+        ret u_rc
+      end
+      u_i = add u_i 2
+      continue
+    end
+    if uc_eq u_l uc_f_out
+      u_rc = uc_take_out add u_i 1 u_ac
+      if ne u_rc UC_OK
+        ret u_rc
+      end
+      u_i = add u_i 2
+      continue
+    end
+    if uc_eq u_l uc_f_cache
+      u_rc = uc_take_cache add u_i 1 u_ac
+      if ne u_rc UC_OK
+        ret u_rc
+      end
+      u_i = add u_i 2
+      continue
+    end
+    u_irf = uc_try_ir_flag u_l u_i u_ac
+    if eq u_irf 99
+      ret UC_ERR
+    end
+    if gt u_irf 0
+      u_i = add u_i u_irf
+      continue
+    end
+    if eq u_saw_mod 0
+      if uc_eq u_l uc_m_ommod
+        u_saw_mod = ulong 1
+        put uc_st 1 UC_MODE_OMMOD
+        u_i = add u_i 1
+        continue
+      end
+    end
+    u_mc = uc_parse_modcmd u_l
+    if ne u_mc UC_MOD_NONE
+      put uc_st 1 UC_MODE_OMMOD
+      put uc_st 2 u_mc
+      ret uc_parse_subflags add u_i 1 u_ac
+    end
+    ret uc_fail uc_e_arg
+  end
+  ret UC_OK
+end

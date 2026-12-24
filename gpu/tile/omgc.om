@@ -1,0 +1,270 @@
+note SPDX-License-Identifier: MIT
+note Copyright (c) 2026 Drake Stapleton <drake@aienos.com>
+note Shared native, RV64, model and Tile commands. The omgc compatibility
+note entry defaults to raw SM121 output. The omc entry preserves HXP.
+text og_usage "Omega compiler (omc and omgc)\n  omc [--target TARGET] [--mode MODE] [--out FILE] < source.om\n  omc < program.omg > executable\n  omgc [--hxp] [--hex] [file.omg|file.omg.hex]\n       omgc (--rv64 | --rv64-virt | --rv64-virt-uart) [source.om|program.omg]\n       omgc --rv64-rtl [source.om|program.omg [input.bin]]\n       omgc --pack-native [--hex] [source.om]\n       omgc --native [program.omg|program.omg.hex]\n       omgc --pair g9 TARGET [--sm121|--sm121-reuse] < training.tsv > scorer.omg 3> checker.omg [4> orders.sass] [5> edges.bin]\n       omgc --memory MODE FIRST ROWS WIDTH [BLOCK]\n       omgc --model format\n       omgc --model (inspect, graph, plan) PROFILE CHECKPOINT\n       omgc --model (source, strand, build) PROFILE CHECKPOINT BACKEND.om\nProfiles: ollm, q36, q36-w4, glimmer.\nEither command accepts --pack-native, --native, --rv64, --rv64-virt, --rv64-virt-uart, --rv64-rtl, --memory and --model.\nTile defaults: omgc emits raw SM121 SASS, omc emits HXP1.\n"
+text og_native_flag "--native"
+text og_pack_flag "--pack-native"
+text og_hex "--hex"
+text og_hxp "--hxp"
+text og_memory_flag "--memory"
+text og_help "--help"
+text og_bad "omgc: invalid OMGS01 strand, native program or Tile recipe\n"
+text og_io "omgc: input or output error\n"
+text og_target "omgc: invalid embedded SM121 target\n"
+text og_refuse "omgc: SM121 backend refused operation or resource budget\n"
+global og_arg uchar 4096
+
+fn og_match n ulong flag view uchar * to bool
+  if ne n len flag
+    ret false
+  end
+  for i ulong n
+    if ne get og_arg i get flag i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn og_read fd int rawSource bool to ulong
+  n = ulong 0
+  while true bound 9223372036854775807
+    omgs_ensure_hex_in add n 65536
+    k = read fd omgs_hex_in n 65536
+    if lt k 0
+      ret TB_ERR_IO
+    end
+    if eq k 0
+      break
+    end
+    n = add n ulong k
+    if and ne get ogv_state 0 0 gt n 3145728
+      ogv_fail
+    end
+  end
+  put omgs_hex_in_len 0 n
+  if not rawSource
+    if omgsIsHexMagicIn
+      ret omgsDecodeHexIn
+    end
+  end
+  omgs_ensure_buf n
+  for i ulong n bound 9223372036854775807
+    put omgs_buf i get omgs_hex_in i
+  end
+  put omgs_len 0 n
+  ret TB_OK
+end
+
+note Dynamic globals cannot be passed as views. Encode only for hex output.
+fn og_emit asHxp bool asHex bool asProgram bool to ulong
+  n = get tm_nbytes 0
+  if asProgram
+    n = get omgs_len 0
+  end
+  if asHxp
+    n = get tm_hxp_len 0
+  end
+  if asHex
+    if not asProgram
+      omgs_ensure_buf n
+      for i ulong n
+        if asHxp
+          put omgs_buf i get tm_hxp i
+        else
+          put omgs_buf i get tm_code i
+        end
+      end
+      put omgs_len 0 n
+    end
+    omgsEncodeHex
+    n = get omgs_hex_len 0
+  end
+  pos = ulong 0
+  while lt pos n bound 9223372036854775807
+    k = long 0
+    if asHex
+      k = write 1 omgs_hex_buf pos sub n pos
+    else
+      if asHxp
+        k = write 1 tm_hxp pos sub n pos
+      else
+        if asProgram
+          k = write 1 omgs_buf pos sub n pos
+        else
+          k = write 1 tm_code pos sub n pos
+        end
+      end
+    end
+    if le k 0
+      ret TB_ERR_IO
+    end
+    pos = add pos ulong k
+  end
+  ret TB_OK
+end
+
+fn og_rv_file v_i ulong to int
+  v_n = argread v_i og_arg 0 4095
+  if le v_n 0
+    ret -1
+  end
+  if eq get og_arg 0 45
+    ret -1
+  end
+  ret int fopen og_arg 0 ulong v_n 0 0
+end
+
+fn og_rv v_mode ulong to ulong
+  put ogv_state 0 v_mode
+  if or gt argcnt 4 and eq argcnt 4 ne v_mode 3
+    ret 2
+  end
+  v_fd = int 0
+  if ge argcnt 3
+    v_fd = og_rv_file 2
+    if lt v_fd 0
+      ret TB_ERR_IO
+    end
+  end
+  v_rc = og_read v_fd false
+  if ge argcnt 3
+    v_close = fclose v_fd
+  end
+  if ne v_rc 0
+    ret v_rc
+  end
+  if ge get omgs_len 0 8
+    if omgs_check_magic
+      if ne og_program_target UC_TGT_RV64
+        ret OMGS_TAMPER_RC
+      end
+      og_rv_source
+    end
+  end
+  if eq argcnt 4
+    v_input = og_rv_file 3
+    if lt v_input 0
+      ret TB_ERR_IO
+    end
+    v_attach = ogv_attach v_input
+    v_done = fclose v_input
+    if ne v_attach 0
+      ogv_fail
+    end
+  end
+  ogv_prepare
+  exit rz_omc_main
+end
+
+fn og_run to ulong
+  if ge argcnt 2
+    first = argread 1 og_arg 0 4095
+    if gt first 0
+      if og_match ulong first og_memory_flag
+        exit omemcCommand 2
+      end
+      if og_match ulong first gp_flag
+        ret gp_main
+      end
+      if og_match ulong first ogv_linux
+        ret og_rv 1
+      end
+      if og_match ulong first ogv_virt
+        ret og_rv 2
+      end
+      if og_match ulong first ogv_serial
+        ret og_rv 4
+      end
+      if og_match ulong first ogv_rtl
+        ret og_rv 3
+      end
+    end
+    if and gt first 0 og_match ulong first mcFlag
+      ret mcMain
+    end
+  end
+  asHex = false
+  asHxp = false
+  asProgram = false
+  asNative = false
+  fd = int 0
+  argc = ulong argcnt
+  if or lt argc 1 gt argc 4
+    ret 2
+  end
+  for j ulong sub argc 1
+    i = add j 1
+    al = argread i og_arg 0 4095
+    if le al 0
+      ret 2
+    end
+    if and eq argc 2 og_match ulong al og_help
+      ctWriteAll 1 og_usage
+      ret 0
+    end
+    if and eq i 1 og_match ulong al og_native_flag
+      asNative = true
+      continue
+    end
+    if and eq i 1 og_match ulong al og_pack_flag
+      asProgram = true
+      continue
+    end
+    if and not or asNative asHex og_match ulong al og_hex
+      asHex = true
+    else
+      if and not or asProgram or asNative asHxp og_match ulong al og_hxp
+        asHxp = true
+      else
+        if or ne add i 1 argc eq get og_arg 0 45
+          ret 2
+        end
+        fd = int fopen og_arg 0 ulong al 0 0
+        if lt fd 0
+          ret TB_ERR_IO
+        end
+      end
+    end
+  end
+  rc = og_read fd asProgram
+  if ne fd 0
+    z = fclose fd
+  end
+  if ne rc TB_OK
+    ret rc
+  end
+  if asNative
+    ret og_native
+  end
+  if asProgram
+    rc = og_pack_program
+  else
+    rc = og_compile
+  end
+  if ne rc TB_OK
+    ret rc
+  end
+  ret og_emit asHxp asHex asProgram
+end
+
+fn og_main to int
+  rc = og_run
+  if eq rc 2
+    ctWriteAll 2 og_usage
+  end
+  if eq rc TB_ERR_IO
+    ctWriteAll 2 og_io
+  end
+  if eq rc OMGS_TAMPER_RC
+    ctWriteAll 2 og_bad
+  end
+  if eq rc TB_ERR_TSV
+    ctWriteAll 2 og_target
+  end
+  if eq rc TB_ERR_BUDGET
+    ctWriteAll 2 og_refuse
+  end
+  ret int rc
+end

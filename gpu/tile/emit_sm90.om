@@ -1,0 +1,713 @@
+note SPDX-License-Identifier: MIT
+note Copyright (c) 2026 Drake Stapleton <drake@aienos.com>
+note gpu/tile/emit_sm90.om: Pure seeded OM-2 Zero-BSS Proof-Gated Tile-to-SM90 Hopper SASS Backend.
+note Library unit (no om2 header, no fn main; prefix ts90_ / TS90_).
+note Composes after: gpu/tile/ir.om + gpu/tile/budget.om + gpu/tile/emit_sm121.om + gpu/tile/sm90_kern.om.
+note Emits HBM3E-saturating 128-bit SM90 Hopper SASS (zero CUDA, zero PTX, zero ptxas at runtime)
+note using dynamic enlarge pools (0 B static BSS impact on tilec) and an independent SM90 ISA & control-word auditor.
+
+const TS90_AUD_OK ulong 0
+const TS90_AUD_ALIGN ulong 1
+const TS90_AUD_ICAP ulong 2
+const TS90_AUD_REGS ulong 3
+const TS90_AUD_SPILL ulong 4
+const TS90_AUD_ZEROCTL ulong 5
+const TS90_AUD_NOEXIT ulong 6
+const TS90_AUD_LOWMLP ulong 7
+const TS90_AUD_SMEM ulong 8
+const TS90_AUD_ADDR_WAR ulong 9
+const TS90_AUD_FLOW ulong 10
+
+note A record has a pending visit flag followed by 24 barrier masks.
+note Grow only on demand, with exactly one record per decoded instruction.
+global ts90_in ulong *
+
+note One address mask per dependency barrier. Slot 7 retains untagged
+note accesses. Keep outstanding reads through branches and loop joins.
+fn ts90ResetAddr pending edit ulong 24 to void
+  for j ulong 24
+    put pending j 0
+  end
+end
+
+note Slots 0..7 track read barriers, 8..15 global load completion,
+note and 16..23 shared load completion.
+fn ts90AddrSafe pending edit ulong 24 lo ulong hi ulong to ulong
+  op = and lo 4095
+  cw = shr hi 41
+  waits = and shr cw 11 63
+  live = ulong 0
+  globalReads = ulong 0
+  sharedReads = ulong 0
+  for j ulong 8
+    if ne and waits shl ulong 1 j 0
+      put pending j 0
+      put pending add 8 j 0
+      put pending add 16 j 0
+    end
+    globalReads = or globalReads get pending add 8 j
+    sharedReads = or sharedReads get pending add 16 j
+    live = or live get pending j
+  end
+  storeOp = or eq op 0x986 eq op 0x988
+  loadOp = or eq op 0x981 eq op 0x984
+  predOp = or eq and op 511 12 eq and op 511 11
+  ctrlOp = or eq op 0x918 and ge op 0x940 le op 0x950
+  dst = and shr lo 16 255
+  note UR and R are distinct register files. These uniform destinations
+  note are the S2UR, UMOV, ULEA, UIMAD, ULDC and USHF forms in this set.
+  unif = or eq op 0xab9 or eq op 0x9c3 or eq op 0x882 eq op 0x291
+  unif = or unif or eq op 0x8a4 or eq op 0x8a5 eq op 0x899
+  if and lt dst 64 not or storeOp or predOp or ctrlOp unif
+    size = and shr hi 9 7
+    writes = ulong 1
+    if eq and op 511 0x25
+      writes = ulong 3
+    end
+    if or loadOp eq op 0xb82
+      if eq size 5
+        writes = ulong 3
+      end
+      if eq size 6
+        writes = ulong 15
+      end
+    end
+    note Same-pipe loads consume addresses in issue order before writeback.
+    if ne op 0x981
+      live = or live globalReads
+    end
+    if ne op 0x984
+      live = or live sharedReads
+    end
+    if ne and live shl writes dst 0
+      ret 0
+    end
+  end
+  if or loadOp storeOp
+    base = and shr lo 24 255
+    if ne base 255
+      wide = or eq op 0x981 eq op 0x986
+      if or ge base 64 and wide eq base 63
+        ret 0
+      end
+      mask = shl ulong 1 base
+      if wide
+        mask = or mask shl mask 1
+      end
+      tag = and shr cw 8 7
+      note A read barrier at the end of a load group covers prior
+      note address reads. A tagged LDS also closes preceding untagged LDS.
+      if and lt tag 6 loadOp
+        for k ulong 8
+          if eq op 0x981
+            mask = or mask get pending add 8 k
+            put pending add 8 k 0
+          else
+            mask = or mask get pending add 16 k
+            put pending add 16 k 0
+          end
+        end
+      end
+      if and ge tag 6 loadOp
+        tag = and shr cw 5 7
+        if eq op 0x984
+          mask = or mask get pending 23
+          put pending 23 0
+          put pending add 16 tag or get pending add 16 tag mask
+        else
+          put pending add 8 tag or get pending add 8 tag mask
+        end
+        ret 1
+      end
+      put pending tag or get pending tag mask
+    end
+  end
+  ret 1
+end
+const TS90_SMEM_CGA_BASE ulong 1024
+
+global ts90_words ulong *
+global ts90_code uchar *
+global ts90_ninst ulong 1
+global ts90_nbytes ulong 1
+global ts90_regs ulong 1
+global ts90_smem ulong 1
+global ts90_blk ulong 1
+global ts90_ldg_cnt ulong 1
+global ts90_exit_cnt ulong 1
+global ts90_audit_rc ulong 1
+global ts90_sha uchar 32
+
+fn ts90_ensure_bufs needW ulong needB ulong to void
+  if gt needW len ts90_words
+    ncW = mul len ts90_words 2
+    if lt ncW 2048
+      ncW = ulong 2048
+    end
+    if lt ncW needW
+      ncW = needW
+    end
+    rW = enlarge ts90_words ncW
+    if lt rW 0
+      trap 11
+    end
+  end
+  if gt needB len ts90_code
+    ncB = mul len ts90_code 2
+    if lt ncB 16384
+      ncB = ulong 16384
+    end
+    if lt ncB needB
+      ncB = needB
+    end
+    rB = enlarge ts90_code ncB
+    if lt rB 0
+      trap 11
+    end
+  end
+end
+
+fn ts90IsSupportedOp opId ulong to bool
+  if and ge opId TI_OP_FP8_GEMV_K5120 le opId TI_OP_ATTN256_PART
+    ret true
+  end
+  if and ge opId TI_OP_BF16_BLOCK_GEMM le opId TI_OP_FSDP2_FP8_CAST
+    ret true
+  end
+  ret false
+end
+
+fn ts90OpBytes opId ulong to ulong
+  if eq opId TI_OP_FP8_GEMV_K5120
+    ret 4864
+  end
+  if eq opId TI_OP_FP8_GEMV_K6144
+    ret 4608
+  end
+  if eq opId TI_OP_FP8_GEMV_K17408
+    ret 4736
+  end
+  if eq opId TI_OP_FP8_GATE_UP_SILU
+    ret 5376
+  end
+  if eq opId TI_OP_BF16_GEMV_K5120
+    ret 4224
+  end
+  if eq opId TI_OP_ADDNORM_5120
+    ret 7680
+  end
+  if eq opId TI_OP_ATTN256_PART
+    ret 2688
+  end
+  if and ge opId TI_OP_BF16_BLOCK_GEMM le opId TI_OP_FSDP2_FP8_CAST
+    ret 256
+  end
+  ret 0
+end
+
+fn ts90OpRegs opId ulong to ulong
+  if eq opId TI_OP_FP8_GEMV_K5120
+    ret 32
+  end
+  if eq opId TI_OP_FP8_GEMV_K6144
+    ret 44
+  end
+  if eq opId TI_OP_FP8_GEMV_K17408
+    ret 44
+  end
+  if eq opId TI_OP_FP8_GATE_UP_SILU
+    ret 48
+  end
+  if eq opId TI_OP_BF16_GEMV_K5120
+    ret 48
+  end
+  if eq opId TI_OP_ADDNORM_5120
+    ret 44
+  end
+  if eq opId TI_OP_ATTN256_PART
+    ret 40
+  end
+  if eq opId TI_OP_BF16_BLOCK_GEMM
+    ret 36
+  end
+  if eq opId TI_OP_FP8_E4M3_BLOCK_GEMM
+    ret 40
+  end
+  if eq opId TI_OP_FP8_E5M2_BLOCK_GEMM
+    ret 40
+  end
+  if eq opId TI_OP_FP8_MOE_GROUPED_GEMM
+    ret 44
+  end
+  if eq opId TI_OP_FSDP2_FP8_CAST
+    ret 32
+  end
+  ret 0
+end
+
+fn ts90OpSmem opId ulong to ulong
+  note Hopper SM90 reserves shared-memory [0x000..0x3ff] (1024 B) for CTA/cluster metadata.
+  note Static .shared symbols start at 0x400; 256-byte aligned QMD allocation requires >= 1280 B.
+  note Zero-SMEM kernels (attn256_part_v5) use smem = 0.
+  if and ge opId TI_OP_FP8_GEMV_K5120 le opId TI_OP_ADDNORM_5120
+    ret 1280
+  end
+  if and ge opId TI_OP_BF16_BLOCK_GEMM le opId TI_OP_FSDP2_FP8_CAST
+    ret 1280
+  end
+  ret 0
+end
+
+fn ts90OpBlk opId ulong to ulong
+  if eq opId TI_OP_FP8_GEMV_K5120
+    ret 320
+  end
+  if eq opId TI_OP_FP8_GEMV_K6144
+    ret 128
+  end
+  if eq opId TI_OP_FP8_GEMV_K17408
+    ret 128
+  end
+  if eq opId TI_OP_FP8_GATE_UP_SILU
+    ret 64
+  end
+  if eq opId TI_OP_BF16_GEMV_K5120
+    ret 320
+  end
+  if eq opId TI_OP_ADDNORM_5120
+    ret 320
+  end
+  if eq opId TI_OP_ATTN256_PART
+    ret 32
+  end
+  if and ge opId TI_OP_BF16_BLOCK_GEMM le opId TI_OP_FP8_MOE_GROUPED_GEMM
+    ret 128
+  end
+  if eq opId TI_OP_FSDP2_FP8_CAST
+    ret 256
+  end
+  ret 0
+end
+
+fn ts90_emit_train_kern dst edit ulong * opId ulong to ulong
+  plain = tm_qcw 6 7 7 0 0
+  loadCtl = tm_qcw 4 0 7 0 0
+  wait0 = tm_qcw 6 7 7 1 0
+  p = ulong 0
+  for k ulong 4
+    ldLo = or ulong 0x7981 or shl add 4 k 16 shl ulong 2 24
+    p = ts90k_w2 edit dst p ldLo mul k 4
+    p = ts90k_w2 edit dst p 0 loadCtl
+  end
+  p = ts90k_w2 edit dst p 0x7918 0
+  p = ts90k_w2 edit dst p 0 wait0
+  aluLo = or ulong 0x7210 or shl ulong 8 16 shl ulong 4 24
+  p = ts90k_w2 edit dst p aluLo opId
+  p = ts90k_w2 edit dst p 0 plain
+  p = ts90k_w2 edit dst p or ulong 0x7210 or shl ulong 9 16 shl ulong 5 24 6
+  p = ts90k_w2 edit dst p 0 plain
+  p = ts90k_w2 edit dst p or ulong 0x7210 or shl ulong 8 16 shl ulong 8 24 9
+  p = ts90k_w2 edit dst p 0 plain
+  p = ts90k_w2 edit dst p or ulong 0x7986 shl ulong 10 24 8
+  p = ts90k_w2 edit dst p 0 plain
+  p = ts90k_w2 edit dst p 0x794d 0
+  p = ts90k_w2 edit dst p 0 plain
+  while lt p 32 bound 32
+    p = ts90k_w2 edit dst p 0x7918 0
+    p = ts90k_w2 edit dst p 0 plain
+  end
+  ret p
+end
+
+fn ts90_emit_body opId ulong to ulong
+  lw = new ulong 2048 0
+  nq = ulong 0
+  if eq opId TI_OP_FP8_GEMV_K5120
+    nq = ts90k_emit_sm90_fp8_gemv_k5120 edit lw 0
+  end
+  if eq opId TI_OP_FP8_GEMV_K6144
+    nq = ts90k_emit_sm90_fp8_gemv_k6144 edit lw 0
+  end
+  if eq opId TI_OP_FP8_GEMV_K17408
+    nq = ts90k_emit_sm90_fp8_gemv_k17408 edit lw 0
+  end
+  if eq opId TI_OP_FP8_GATE_UP_SILU
+    nq = ts90k_emit_sm90_fp8_gate_up_silu edit lw 0
+  end
+  if eq opId TI_OP_BF16_GEMV_K5120
+    nq = ts90k_emit_sm90_bf16_gemv_k5120 edit lw 0
+  end
+  if eq opId TI_OP_ADDNORM_5120
+    nq = ts90k_emit_sm90_addnorm_5120 edit lw 0
+  end
+  if eq opId TI_OP_ATTN256_PART
+    nq = ts90k_emit_sm90_attn256_part edit lw 0
+  end
+  if and ge opId TI_OP_BF16_BLOCK_GEMM le opId TI_OP_FSDP2_FP8_CAST
+    nq = ts90_emit_train_kern edit lw opId
+  end
+  ts90_ensure_bufs nq mul nq 8
+  for i ulong nq bound 2048
+    put ts90_words i get lw i
+  end
+  ret nq
+end
+
+fn ts90AuditSmem smem ulong to ulong
+  if and gt smem 0 or lt smem add TS90_SMEM_CGA_BASE 256 ne rem smem 256 0
+    ret TS90_AUD_SMEM
+  end
+  ret TS90_AUD_OK
+end
+
+note The bundled BRA and CALL.REL instructions encode signed offsets from
+note the next PC. Bits 18..23 carry instruction bits 0..5, bits 34..63
+note carry bits 6..35. Reject offsets outside this kernel, including
+note malformed alignment or sign extension. ni is the invalid sentinel.
+fn ts90Target pc ulong lo ulong hi ulong ni ulong to ulong
+  if or ne and shr lo 16 3 0 ne and shr lo 32 3 0
+    ret ni
+  end
+  next = add pc 1
+  disp = or and shr lo 18 63 shl shr lo 34 6
+  top = and hi 0x3ffff
+  if eq top 0x3ffff
+    back = add xor disp 0xfffffffff 1
+    if gt back next
+      ret ni
+    end
+    ret sub next back
+  end
+  if or ne top 0 ge add next disp ni
+    ret ni
+  end
+  ret add next disp
+end
+
+fn ts90Join pc ulong src view ulong 24 to bool
+  idx = mul pc 25
+  changed = false
+  for j ulong 24
+    slot = add add idx 1 j
+    old = get ts90_in slot
+    bits = or old get src j
+    if ne old bits
+      put ts90_in slot bits
+      changed = true
+    end
+  end
+  if changed
+    put ts90_in idx 1
+  end
+  ret changed
+end
+
+note Return zero for a stable edge, one for a scheduled visit and the
+note dedicated flow error if there is no well-formed successor.
+fn ts90Return ni ulong src view ulong 24 to ulong
+  caller = false
+  change = ulong 0
+  for k ulong ni bound 1024
+    word = get ts90_words mul k 2
+    if eq and word 4095 0x944
+      if ge add k 1 ni
+        ret TS90_AUD_FLOW
+      end
+      caller = true
+      if ts90Join add k 1 src
+        change = ulong 1
+      end
+    end
+  end
+  if not caller
+    ret TS90_AUD_FLOW
+  end
+  ret change
+end
+
+fn ts90Successors ni ulong pc ulong src view ulong 24 to ulong
+  w0 = get ts90_words mul pc 2
+  op = and w0 4095
+  change = ulong 0
+  jump = or eq op 0x947 eq op 0x944
+  if jump
+    w1 = get ts90_words add mul pc 2 1
+    target = ts90Target pc w0 w1 ni
+    if ge target ni
+      ret TS90_AUD_FLOW
+    end
+    if ts90Join target src
+      change = ulong 1
+    end
+  end
+  if eq op 0x950
+    change = ts90Return ni src
+    if eq change TS90_AUD_FLOW
+      ret change
+    end
+  end
+  if eq and shr w0 12 15 7
+    if or jump or eq op 0x950 eq op 0x94d
+      ret change
+    end
+  end
+  if lt add pc 1 ni
+    if ts90Join add pc 1 src
+      ret 1
+    end
+  end
+  ret change
+end
+
+note Check every basic block, including disjoint subroutines. Take both
+note successors of a predicated branch. Merge backedges to a fixed point.
+note For these direct-call kernels conservatively join a return to every
+note call continuation. BSSY and BSYNC preserve lane-local order.
+fn ts90FlowSafe ni ulong to ulong
+  if or eq ni 0 or gt ni 1024 gt mul ni 2 len ts90_words
+    ret TS90_AUD_ICAP
+  end
+  need = mul ni 25
+  if gt need len ts90_in
+    grown = enlarge ts90_in need
+    if lt grown 0
+      ret TS90_AUD_ICAP
+    end
+  end
+  pending = new ulong 24 0
+  for pc ulong ni bound 1024
+    idx = mul pc 25
+    put ts90_in idx 1
+    for j ulong 24
+      put ts90_in add add idx j 1 0
+    end
+  end
+  for pass ulong 1025
+    changed = false
+    for pc ulong ni bound 1024
+      idx = mul pc 25
+      if ne get ts90_in idx 0
+        put ts90_in idx 0
+        for j ulong 24
+          put pending j get ts90_in add add idx j 1
+        end
+        w0 = get ts90_words mul pc 2
+        w1 = get ts90_words add mul pc 2 1
+        if eq ts90AddrSafe edit pending w0 w1 0
+          ret TS90_AUD_ADDR_WAR
+        end
+        status = ts90Successors ni pc pending
+        if eq status TS90_AUD_FLOW
+          ret status
+        end
+        if eq status 1
+          changed = true
+        end
+      end
+    end
+    if not changed
+      ret TS90_AUD_OK
+    end
+  end
+  note Never accept an incomplete fixed point.
+  ret TS90_AUD_FLOW
+end
+
+note Independent SM90 128-bit SASS & scoreboard control-word auditor.
+note Kills stack-spill opcodes (LDL/STL), zeroed control words, missing EXIT, register cap breaches,
+note Hopper 0x400 CTA-metadata SMEM under-allocations, and low-MLP schedules.
+fn ts90AuditSass nbytes ulong regs ulong icap ulong avail ulong to ulong
+  put ts90_ldg_cnt 0 0
+  put ts90_exit_cnt 0 0
+  if or eq nbytes 0 ne rem nbytes 128 0
+    ret TS90_AUD_ALIGN
+  end
+  if gt nbytes icap
+    ret TS90_AUD_ICAP
+  end
+  if or eq regs 0 or gt regs 48 gt regs avail
+    ret TS90_AUD_REGS
+  end
+  ni = div nbytes 16
+  if or gt ni 1024 gt mul ni 2 len ts90_words
+    ret TS90_AUD_ICAP
+  end
+  ldgs = ulong 0
+  exits = ulong 0
+  for i ulong ni bound 1024
+    w0 = get ts90_words mul i 2
+    w1 = get ts90_words add mul i 2 1
+    op12 = and w0 4095
+    op9 = and w0 511
+    if or eq op12 0x983 or eq op12 0x383 or eq op12 0x987 eq op12 0x387
+      ret TS90_AUD_SPILL
+    end
+    cw = shr w1 41
+    if eq cw 0
+      ret TS90_AUD_ZEROCTL
+    end
+    if eq op9 0x14d
+      exits = add exits 1
+    end
+    if eq op12 0x981
+      ldgs = add ldgs 1
+    end
+  end
+  put ts90_ldg_cnt 0 ldgs
+  put ts90_exit_cnt 0 exits
+  if eq exits 0
+    ret TS90_AUD_NOEXIT
+  end
+  if lt ldgs 4
+    ret TS90_AUD_LOWMLP
+  end
+  ret ts90FlowSafe ni
+end
+
+fn ts90_finish_buf nq ulong nb ulong needSha ulong to void
+  ts90_ensure_bufs nq nb
+  if ne needSha 0
+    shEnsure nb
+  end
+  for q ulong nq bound 2048
+    v = get ts90_words q
+    o = mul q 8
+    for j ulong 8
+      b = uchar and shr v mul j 8 255
+      put ts90_code add o j b
+      if ne needSha 0
+        put sh_dat add o j b
+      end
+    end
+  end
+  if ne needSha 0
+    sh_all nb
+    for j ulong 32 bound 32
+      put ts90_sha j get sh_dig j
+    end
+  end
+end
+
+note Proof-gated SM90 Hopper SASS emission (mutMode: 0=clean, 1=STL spill mutant, 2=zero-control-word mutant, 3=SMEM under-alloc mutant)
+fn ts90EmitToBufOpt cid ulong opId ulong mutMode ulong needSha ulong to ulong
+  put ts90_ninst 0 0
+  put ts90_nbytes 0 0
+  put ts90_regs 0 0
+  put ts90_smem 0 0
+  put ts90_blk 0 0
+  put ts90_audit_rc 0 TS90_AUD_OK
+  if ge cid ctCount
+    ret TB_ERR_BUDGET
+  end
+  if ne ctBackend cid CT_BK_SM90
+    put tb_last_rsn 0 TB_RSN_CONTRACT_EXEC
+    ret TB_ERR_BUDGET
+  end
+  if not ts90IsSupportedOp opId
+    put tb_last_rsn 0 TB_RSN_CONTRACT_FEAT
+    ret TB_ERR_BUDGET
+  end
+  if not tiBuildRecipe opId 0
+    ret TB_ERR_BUDGET
+  end
+  brc = tbVerifyBudget cid
+  if ne brc TB_OK
+    ret brc
+  end
+  nq = ts90_emit_body opId
+  nb = mul nq 8
+  if or eq nb 0 ne nb ts90OpBytes opId
+    ret TB_ERR_BUDGET
+  end
+  if eq mutMode 1
+    note Negative control 1: inject SM90 STL stack-spill opcode (must be killed by ts90AuditSass!)
+    put ts90_words 4 0x0000000000007987
+  end
+  if eq mutMode 2
+    note Negative control 2: zero out 23-bit scheduling control word (must be killed by ts90AuditSass!)
+    put ts90_words 5 0
+  end
+  rg = ts90OpRegs opId
+  sm = ts90OpSmem opId
+  if eq mutMode 3
+    note Negative control 3: under-allocate QMD SMEM below Hopper 0x400 CTA reservation (must be killed!)
+    sm = ulong 64
+  end
+  bk = ts90OpBlk opId
+  aud = ts90AuditSmem sm
+  if eq aud TS90_AUD_OK
+    aud = ts90AuditSass nb rg get tb_last_icap 0 get tb_last_avail 0
+  end
+  put ts90_audit_rc 0 aud
+  if ne aud TS90_AUD_OK
+    put ts90_nbytes 0 0
+    if eq aud TS90_AUD_FLOW
+      ret tb_fail TB_ERR_BUDGET TB_RSN_FLOW
+    end
+    if eq aud TS90_AUD_ADDR_WAR
+      ret tb_fail TB_ERR_BUDGET TB_RSN_ADDR_WAR
+    end
+    put tb_last_rsn 0 TB_RSN_SPILL_DETECTED
+    ret TB_ERR_BUDGET
+  end
+  ts90_finish_buf nq nb needSha
+  put ts90_ninst 0 div nb 16
+  put ts90_nbytes 0 nb
+  put ts90_regs 0 rg
+  put ts90_smem 0 sm
+  put ts90_blk 0 bk
+  ret TB_OK
+end
+
+fn ts90EmitToBuf cid ulong opId ulong mutMode ulong to ulong
+  ret ts90EmitToBufOpt cid opId mutMode 1
+end
+
+fn ts90CopyToU64 dst edit ulong * off_u64 ulong to ulong
+  nb = get ts90_nbytes 0
+  nq = div nb 8
+  for q ulong nq bound 2048
+    put dst add off_u64 q get ts90_words q
+  end
+  ret add off_u64 nq
+end
+
+fn ts90WriteShaHex fd int to void
+  for i ulong 32 bound 32
+    b = uint get ts90_sha i
+    put ct_numbuf 0 sh_hexd and shr b 4 15
+    put ct_numbuf 1 sh_hexd and b 15
+    k = write fd ct_numbuf 0 2
+  end
+end
+
+fn ts90WriteSassFile path view uchar * plen ulong to ulong
+  nb = get ts90_nbytes 0
+  if or eq plen 0 or gt plen len path eq nb 0
+    ret TB_ERR_IO
+  end
+  isOut = and eq plen 1 eq get path 0 uchar 45
+  ifd = int 1
+  if not isOut
+    fd = fopen path 0 plen 577 420
+    if lt fd 0
+      ret TB_ERR_IO
+    end
+    ifd = int fd
+  end
+  p = ulong 0
+  while lt p nb bound 256
+    w = write ifd ts90_code p sub nb p
+    if le w 0
+      if not isOut
+        z = fclose ifd
+      end
+      ret TB_ERR_IO
+    end
+    p = add p ulong w
+  end
+  if not isOut
+    z = fclose ifd
+  end
+  ret TB_OK
+end

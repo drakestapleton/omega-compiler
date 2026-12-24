@@ -1,0 +1,1676 @@
+note SPDX-License-Identifier: MIT
+note Copyright (c) 2026 Drake Stapleton <drake@aienos.com>
+note gpu/tile/ir.om: Pure seeded OM-2 Unbounded Composable Tile IR + Order-Independent SEMANTIC_ID.
+note Library unit (no om2 header, no fn main; prefix ti_ / TI_).
+note Composes after: gpu/tile/sha256_dyn.om + seed/ng/target/target_desc.om + seed/ng/target/chips_tsv.om + seed/ng/target/regalloc.om.
+note Zero artificial node cap: DAG tables grow dynamically via OM-2 enlarge pools.
+
+const TI_NO_DEP ulong 18446744073709551615
+
+note Four composable Tile IR primitives
+const TI_PRIM_BIT_UNPACK ulong 1
+const TI_PRIM_SYSTOLIC_MMA ulong 2
+const TI_PRIM_ORDERED_REDUCE ulong 3
+const TI_PRIM_PERSISTENT_LOOP ulong 4
+
+note Fifteen canonical inference recipes (8 portable/Xe/SM121/A64 + 7 Hopper SM90 Qwen3.8-27B FP8 decode kernels)
+const TI_OP_NONE ulong 0
+const TI_OP_FP8_GEMV ulong 1
+const TI_OP_MXFP4_GEMV ulong 2
+const TI_OP_ROPE_F32 ulong 3
+const TI_OP_SDPA_TILE ulong 4
+const TI_OP_XMX_DPAS_BF16 ulong 5
+const TI_OP_GDN_STEP ulong 6
+const TI_OP_MXFP4_MOE_GEMM ulong 7
+const TI_OP_RMSNORM_MOE ulong 8
+const TI_OP_FP8_GEMV_K5120 ulong 9
+const TI_OP_FP8_GEMV_K6144 ulong 10
+const TI_OP_FP8_GEMV_K17408 ulong 11
+const TI_OP_FP8_GATE_UP_SILU ulong 12
+const TI_OP_BF16_GEMV_K5120 ulong 13
+const TI_OP_ADDNORM_5120 ulong 14
+const TI_OP_ATTN256_PART ulong 15
+const TI_OP_TSNC_MLP_DECODE ulong 16
+const TI_OP_COOP_VEC_MATVEC ulong 17
+const TI_OP_QUANT_INT4_GEMM ulong 18
+const TI_OP_FLASH_ATTN_COOP ulong 19
+const TI_OP_TSNC_MLP_TRAIN_STEP ulong 20
+const TI_OP_SU3_SD5_SCORE ulong 21
+const TI_OP_OMG_NVFP4_GEMM_FWD ulong 22
+const TI_OP_OMG_NVFP4_GEMM_BWD ulong 23
+const TI_OP_OMG_ADAMW_STEP ulong 24
+const TI_OP_OMG_UNPACK_GEMM ulong 25
+const TI_OP_COUNT ulong 25
+const TI_OP_BF16_BLOCK_GEMM ulong 26
+const TI_OP_FP8_E4M3_BLOCK_GEMM ulong 27
+const TI_OP_FP8_E5M2_BLOCK_GEMM ulong 28
+const TI_OP_FP8_MOE_GROUPED_GEMM ulong 29
+const TI_OP_FSDP2_FP8_CAST ulong 30
+const TI_OP_GLIMMER_NVFP4_GEMV ulong 31
+const TI_OP_GLIMMER_CENTERED_RMSNORM ulong 32
+const TI_OP_GLIMMER_GQA16_ATTN ulong 33
+const TI_OP_GLIMMER_LOGIT_SOFTCAP ulong 34
+const TI_OP_MXFP4_B32_GEMV ulong 35
+const TI_OP_MXFP4_B32_MOE_GEMM ulong 36
+const TI_OP_CLAMPED_RELU2 ulong 37
+const TI_OP_ROUTER_SIGMOID_TOP10 ulong 38
+const TI_OP_LATENT_RMSNORM ulong 39
+const TI_OP_GDP_CONV1D ulong 40
+const TI_OP_GDP_STEP_H3 ulong 41
+const TI_OP_GDP_OUT_GATE ulong 42
+const TI_OP_WIDE_RESIDUAL_RMS ulong 43
+const TI_OP_SPARSE_MQA_FP8 ulong 44
+const TI_OP_DSA_INDEXER_FP8 ulong 45
+const TI_OP_TOTAL_COUNT ulong 45
+
+note Multi-buffer binding kinds & element types for WGSL/SPIR-V compute ABI
+const TI_BIND_RO ulong 0
+const TI_BIND_RW ulong 1
+const TI_BIND_UNIFORM ulong 2
+const TI_ELEM_U32 ulong 0
+const TI_ELEM_F32 ulong 1
+const TI_ELEM_VEC4F ulong 2
+const TI_BIND_MAX ulong 16
+
+note Node semantic flags
+const TI_NF_BITSHIFT ulong 1
+const TI_NF_CAUSAL ulong 2
+const TI_NF_ALIBI ulong 4
+const TI_NF_CONTRACTION_OFF ulong 8
+const TI_NF_PERSISTENT ulong 16
+const TI_NF_XMX ulong 32
+const TI_NF_GDN_STATE ulong 64
+const TI_NF_MSDF_PRUNE ulong 128
+const TI_NF_RMSNORM ulong 256
+const TI_NF_CENTERED_NORM ulong 512
+const TI_NF_SLIDING_WINDOW ulong 1024
+const TI_NF_LOGIT_SOFTCAP ulong 2048
+
+note Unbounded dynamic Tile IR graph state: 0-mmap inline fast buffer (<=64 nodes) + 1-pool enlarge overflow
+const TI_FAST_CAP ulong 64
+const TI_STRIDE ulong 10
+const TI_F_PRIM ulong 0
+const TI_F_STAGE ulong 1
+const TI_F_M ulong 2
+const TI_F_N ulong 3
+const TI_F_K ulong 4
+const TI_F_REGS ulong 5
+const TI_F_SMEM ulong 6
+const TI_F_FLAGS ulong 7
+const TI_F_DEP ulong 8
+const TI_F_ORD ulong 9
+
+global ti_op_id ulong 1
+global ti_ncnt ulong 1
+global ti_use_dyn ulong 1
+global ti_fast ulong 640
+global ti_pool ulong *
+
+note Kernel-level physical & OM-3 contract requirements
+global ti_acc_regs ulong 1
+global ti_req_smem ulong 1
+global ti_req_l2_kb ulong 1
+global ti_req_subg ulong 1
+global ti_req_mma ulong 1
+global ti_req_feat ulong 1
+global ti_cryst_bytes ulong 1
+global ti_obs_mask ulong 1
+global ti_dom_units ulong 1
+global ti_extra_regs ulong 1
+
+note Canonical 32-byte order-independent SEMANTIC_ID (FIPS 180-4 SHA-256)
+global ti_sem_id uchar 32
+global ti_ser_pos ulong 1
+
+note Multi-buffer binding descriptor table (slots 0..15)
+global ti_bind_cnt ulong 1
+global ti_bind_slot ulong 16
+global ti_bind_kind ulong 16
+global ti_bind_elem ulong 16
+
+text ti_s_op1 "fp8_gemv"
+text ti_s_op2 "mxfp4_gemv"
+text ti_s_op3 "rope_f32"
+text ti_s_op4 "sdpa_tile"
+text ti_s_op5 "xmx_dpas_bf16"
+text ti_s_op6 "gdn_step"
+text ti_s_op7 "mxfp4_moe_gemm"
+text ti_s_op8 "rmsnorm_mxfp4_moe"
+text ti_s_op9 "fp8_gemv_k5120"
+text ti_s_op10 "fp8_gemv_k6144"
+text ti_s_op11 "fp8_gemv_k17408"
+text ti_s_op12 "fp8_gate_up_silu"
+text ti_s_op13 "bf16_gemv_k5120"
+text ti_s_op14 "addnorm_5120"
+text ti_s_op15 "attn256_part"
+text ti_s_op16 "tsnc_mlp_decode"
+text ti_s_op17 "coop_vec_matvec"
+text ti_s_op18 "quant_int4_gemm"
+text ti_s_op19 "flash_attn_coop"
+text ti_s_op20 "tsnc_mlp_train_step"
+text ti_s_op21 "su3_sd5_score"
+text ti_s_op22 "omg_nvfp4_gemm_fwd"
+text ti_s_op23 "omg_nvfp4_gemm_bwd"
+text ti_s_op24 "omg_adamw_step"
+text ti_s_op25 "omg_unpack_gemm"
+text ti_s_op26 "bf16_block_gemm"
+text ti_s_op27 "fp8_e4m3_block_gemm"
+text ti_s_op28 "fp8_e5m2_block_gemm"
+text ti_s_op29 "fp8_moe_grouped_gemm"
+text ti_s_op30 "fsdp2_fp8_cast"
+text ti_s_op31 "glimmer_nvfp4_gemv"
+text ti_s_op32 "glimmer_centered_rmsnorm"
+text ti_s_op33 "glimmer_gqa16_attn"
+text ti_s_op34 "glimmer_logit_softcap"
+text ti_s_op35 "mxfp4_b32_gemv"
+text ti_s_op36 "mxfp4_b32_moe_gemm"
+text ti_s_op37 "clamped_relu2"
+text ti_s_op38 "router_sigmoid_top10"
+text ti_s_op39 "latent_rmsnorm"
+text ti_s_op40 "gdp_conv1d"
+text ti_s_op41 "gdp_step_h3"
+text ti_s_op42 "gdp_out_gate"
+text ti_s_op43 "wide_residual_rms"
+text ti_s_op44 "sparse_mqa_fp8"
+text ti_s_op45 "dsa_indexer_fp8"
+text ti_s_unk "unknown"
+text ti_s_oxir "OXIR1"
+
+fn tiNGet id ulong f ulong to ulong inline
+  idx = add mul id TI_STRIDE f
+  if eq get ti_use_dyn 0 0
+    ret get ti_fast idx
+  end
+  ret get ti_pool idx
+end
+
+fn tiNPut id ulong f ulong v ulong to void inline
+  idx = add mul id TI_STRIDE f
+  if eq get ti_use_dyn 0 0
+    put ti_fast idx v
+  else
+    put ti_pool idx v
+  end
+end
+
+fn ti_ensure_nodes need ulong to void
+  if eq get ti_use_dyn 0 0
+    if le need TI_FAST_CAP
+      ret
+    end
+  end
+  needW = mul need TI_STRIDE
+  cur = len ti_pool
+  if gt needW cur
+    nc = mul cur 2
+    if lt nc mul TI_FAST_CAP 20
+      nc = mul TI_FAST_CAP 20
+    end
+    if lt nc needW
+      nc = needW
+    end
+    r = enlarge ti_pool nc
+    if lt r 0
+      trap 11
+    end
+  end
+  if eq get ti_use_dyn 0 0
+    cntW = mul get ti_ncnt 0 TI_STRIDE
+    for i ulong cntW bound 640
+      put ti_pool i get ti_fast i
+    end
+    put ti_use_dyn 0 1
+  end
+end
+
+fn tiReset to void
+  put ti_op_id 0 0
+  put ti_ncnt 0 0
+  put ti_use_dyn 0 0
+  put ti_acc_regs 0 0
+  put ti_req_smem 0 0
+  put ti_req_l2_kb 0 0
+  put ti_req_subg 0 0
+  put ti_req_mma 0 0
+  put ti_req_feat 0 0
+  put ti_cryst_bytes 0 0
+  put ti_obs_mask 0 1
+  put ti_dom_units 0 1
+  put ti_extra_regs 0 0
+  put ti_bind_cnt 0 0
+  for j ulong 32
+    put ti_sem_id j uchar 0
+  end
+end
+
+fn ti_bind_reset to void
+  put ti_bind_cnt 0 0
+end
+
+fn ti_bind_add slot ulong kind ulong elem ulong to void
+  c = get ti_bind_cnt 0
+  if ge c TI_BIND_MAX
+    ret
+  end
+  put ti_bind_slot c slot
+  put ti_bind_kind c kind
+  put ti_bind_elem c elem
+  put ti_bind_cnt 0 add c 1
+end
+
+fn tiBindCount to ulong
+  ret get ti_bind_cnt 0
+end
+
+fn tiBindSlot idx ulong to ulong
+  if ge idx get ti_bind_cnt 0
+    ret 0
+  end
+  ret get ti_bind_slot idx
+end
+
+fn tiBindKind idx ulong to ulong
+  if ge idx get ti_bind_cnt 0
+    ret 0
+  end
+  ret get ti_bind_kind idx
+end
+
+fn tiBindElem idx ulong to ulong
+  if ge idx get ti_bind_cnt 0
+    ret 0
+  end
+  ret get ti_bind_elem idx
+end
+
+fn ti_add_node prim ulong stage ulong m ulong n ulong k ulong to ulong
+  id = get ti_ncnt 0
+  ti_ensure_nodes add id 1
+  tiNPut id TI_F_PRIM prim
+  tiNPut id TI_F_STAGE stage
+  tiNPut id TI_F_M m
+  tiNPut id TI_F_N n
+  tiNPut id TI_F_K k
+  tiNPut id TI_F_REGS 0
+  tiNPut id TI_F_SMEM 0
+  tiNPut id TI_F_FLAGS 0
+  tiNPut id TI_F_DEP TI_NO_DEP
+  tiNPut id TI_F_ORD id
+  put ti_ncnt 0 add id 1
+  ret id
+end
+
+fn ti_set_node_meta id ulong regs ulong smem ulong flags ulong dep ulong to void
+  if ge id get ti_ncnt 0
+    ret
+  end
+  tiNPut id TI_F_REGS regs
+  tiNPut id TI_F_SMEM smem
+  tiNPut id TI_F_FLAGS flags
+  tiNPut id TI_F_DEP dep
+end
+
+fn ti_set_reqs smem ulong l2kb ulong subg ulong mma ulong cryst ulong to void
+  put ti_req_smem 0 smem
+  put ti_req_l2_kb 0 l2kb
+  put ti_req_subg 0 subg
+  put ti_req_mma 0 mma
+  put ti_cryst_bytes 0 cryst
+end
+
+fn ti_str_eq buf view uchar * blen ulong pat view uchar * to bool
+  if ne blen len pat
+    ret false
+  end
+  for i ulong blen bound 64
+    if ne get buf i get pat i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn tiFindOp buf view uchar * blen ulong to ulong
+  if ti_str_eq buf blen ti_s_op1
+    ret TI_OP_FP8_GEMV
+  end
+  if ti_str_eq buf blen ti_s_op2
+    ret TI_OP_MXFP4_GEMV
+  end
+  if ti_str_eq buf blen ti_s_op3
+    ret TI_OP_ROPE_F32
+  end
+  if ti_str_eq buf blen ti_s_op4
+    ret TI_OP_SDPA_TILE
+  end
+  if ti_str_eq buf blen ti_s_op5
+    ret TI_OP_XMX_DPAS_BF16
+  end
+  if ti_str_eq buf blen ti_s_op6
+    ret TI_OP_GDN_STEP
+  end
+  if ti_str_eq buf blen ti_s_op7
+    ret TI_OP_MXFP4_MOE_GEMM
+  end
+  if ti_str_eq buf blen ti_s_op8
+    ret TI_OP_RMSNORM_MOE
+  end
+  if ti_str_eq buf blen ti_s_op9
+    ret TI_OP_FP8_GEMV_K5120
+  end
+  if ti_str_eq buf blen ti_s_op10
+    ret TI_OP_FP8_GEMV_K6144
+  end
+  if ti_str_eq buf blen ti_s_op11
+    ret TI_OP_FP8_GEMV_K17408
+  end
+  if ti_str_eq buf blen ti_s_op12
+    ret TI_OP_FP8_GATE_UP_SILU
+  end
+  if ti_str_eq buf blen ti_s_op13
+    ret TI_OP_BF16_GEMV_K5120
+  end
+  if ti_str_eq buf blen ti_s_op14
+    ret TI_OP_ADDNORM_5120
+  end
+  if ti_str_eq buf blen ti_s_op15
+    ret TI_OP_ATTN256_PART
+  end
+  if ti_str_eq buf blen ti_s_op16
+    ret TI_OP_TSNC_MLP_DECODE
+  end
+  if ti_str_eq buf blen ti_s_op17
+    ret TI_OP_COOP_VEC_MATVEC
+  end
+  if ti_str_eq buf blen ti_s_op18
+    ret TI_OP_QUANT_INT4_GEMM
+  end
+  if ti_str_eq buf blen ti_s_op19
+    ret TI_OP_FLASH_ATTN_COOP
+  end
+  if ti_str_eq buf blen ti_s_op20
+    ret TI_OP_TSNC_MLP_TRAIN_STEP
+  end
+  if ti_str_eq buf blen ti_s_op21
+    ret TI_OP_SU3_SD5_SCORE
+  end
+  if ti_str_eq buf blen ti_s_op22
+    ret TI_OP_OMG_NVFP4_GEMM_FWD
+  end
+  if ti_str_eq buf blen ti_s_op23
+    ret TI_OP_OMG_NVFP4_GEMM_BWD
+  end
+  if ti_str_eq buf blen ti_s_op24
+    ret TI_OP_OMG_ADAMW_STEP
+  end
+  if ti_str_eq buf blen ti_s_op25
+    ret TI_OP_OMG_UNPACK_GEMM
+  end
+  if ti_str_eq buf blen ti_s_op26
+    ret TI_OP_BF16_BLOCK_GEMM
+  end
+  if ti_str_eq buf blen ti_s_op27
+    ret TI_OP_FP8_E4M3_BLOCK_GEMM
+  end
+  if ti_str_eq buf blen ti_s_op28
+    ret TI_OP_FP8_E5M2_BLOCK_GEMM
+  end
+  if ti_str_eq buf blen ti_s_op29
+    ret TI_OP_FP8_MOE_GROUPED_GEMM
+  end
+  if ti_str_eq buf blen ti_s_op30
+    ret TI_OP_FSDP2_FP8_CAST
+  end
+  if ti_str_eq buf blen ti_s_op31
+    ret TI_OP_GLIMMER_NVFP4_GEMV
+  end
+  if ti_str_eq buf blen ti_s_op32
+    ret TI_OP_GLIMMER_CENTERED_RMSNORM
+  end
+  if ti_str_eq buf blen ti_s_op33
+    ret TI_OP_GLIMMER_GQA16_ATTN
+  end
+  if ti_str_eq buf blen ti_s_op34
+    ret TI_OP_GLIMMER_LOGIT_SOFTCAP
+  end
+  if ti_str_eq buf blen ti_s_op35
+    ret TI_OP_MXFP4_B32_GEMV
+  end
+  if ti_str_eq buf blen ti_s_op36
+    ret TI_OP_MXFP4_B32_MOE_GEMM
+  end
+  if ti_str_eq buf blen ti_s_op37
+    ret TI_OP_CLAMPED_RELU2
+  end
+  if ti_str_eq buf blen ti_s_op38
+    ret TI_OP_ROUTER_SIGMOID_TOP10
+  end
+  if ti_str_eq buf blen ti_s_op39
+    ret TI_OP_LATENT_RMSNORM
+  end
+  if ti_str_eq buf blen ti_s_op40
+    ret TI_OP_GDP_CONV1D
+  end
+  if ti_str_eq buf blen ti_s_op41
+    ret TI_OP_GDP_STEP_H3
+  end
+  if ti_str_eq buf blen ti_s_op42
+    ret TI_OP_GDP_OUT_GATE
+  end
+  if ti_str_eq buf blen ti_s_op43
+    ret TI_OP_WIDE_RESIDUAL_RMS
+  end
+  if ti_str_eq buf blen ti_s_op44
+    ret TI_OP_SPARSE_MQA_FP8
+  end
+  if ti_str_eq buf blen ti_s_op45
+    ret TI_OP_DSA_INDEXER_FP8
+  end
+  ret TI_OP_NONE
+end
+
+fn tiWriteOpName fd int opId ulong to void
+  if eq opId TI_OP_FP8_GEMV
+    ctWriteAll fd ti_s_op1
+    ret
+  end
+  if eq opId TI_OP_MXFP4_GEMV
+    ctWriteAll fd ti_s_op2
+    ret
+  end
+  if eq opId TI_OP_ROPE_F32
+    ctWriteAll fd ti_s_op3
+    ret
+  end
+  if eq opId TI_OP_SDPA_TILE
+    ctWriteAll fd ti_s_op4
+    ret
+  end
+  if eq opId TI_OP_XMX_DPAS_BF16
+    ctWriteAll fd ti_s_op5
+    ret
+  end
+  if eq opId TI_OP_GDN_STEP
+    ctWriteAll fd ti_s_op6
+    ret
+  end
+  if eq opId TI_OP_MXFP4_MOE_GEMM
+    ctWriteAll fd ti_s_op7
+    ret
+  end
+  if eq opId TI_OP_RMSNORM_MOE
+    ctWriteAll fd ti_s_op8
+    ret
+  end
+  if eq opId TI_OP_FP8_GEMV_K5120
+    ctWriteAll fd ti_s_op9
+    ret
+  end
+  if eq opId TI_OP_FP8_GEMV_K6144
+    ctWriteAll fd ti_s_op10
+    ret
+  end
+  if eq opId TI_OP_FP8_GEMV_K17408
+    ctWriteAll fd ti_s_op11
+    ret
+  end
+  if eq opId TI_OP_FP8_GATE_UP_SILU
+    ctWriteAll fd ti_s_op12
+    ret
+  end
+  if eq opId TI_OP_BF16_GEMV_K5120
+    ctWriteAll fd ti_s_op13
+    ret
+  end
+  if eq opId TI_OP_ADDNORM_5120
+    ctWriteAll fd ti_s_op14
+    ret
+  end
+  if eq opId TI_OP_ATTN256_PART
+    ctWriteAll fd ti_s_op15
+    ret
+  end
+  if eq opId TI_OP_TSNC_MLP_DECODE
+    ctWriteAll fd ti_s_op16
+    ret
+  end
+  if eq opId TI_OP_COOP_VEC_MATVEC
+    ctWriteAll fd ti_s_op17
+    ret
+  end
+  if eq opId TI_OP_QUANT_INT4_GEMM
+    ctWriteAll fd ti_s_op18
+    ret
+  end
+  if eq opId TI_OP_FLASH_ATTN_COOP
+    ctWriteAll fd ti_s_op19
+    ret
+  end
+  if eq opId TI_OP_TSNC_MLP_TRAIN_STEP
+    ctWriteAll fd ti_s_op20
+    ret
+  end
+  if eq opId TI_OP_SU3_SD5_SCORE
+    ctWriteAll fd ti_s_op21
+    ret
+  end
+  if eq opId TI_OP_OMG_NVFP4_GEMM_FWD
+    ctWriteAll fd ti_s_op22
+    ret
+  end
+  if eq opId TI_OP_OMG_NVFP4_GEMM_BWD
+    ctWriteAll fd ti_s_op23
+    ret
+  end
+  if eq opId TI_OP_OMG_ADAMW_STEP
+    ctWriteAll fd ti_s_op24
+    ret
+  end
+  if eq opId TI_OP_OMG_UNPACK_GEMM
+    ctWriteAll fd ti_s_op25
+    ret
+  end
+  if eq opId TI_OP_BF16_BLOCK_GEMM
+    ctWriteAll fd ti_s_op26
+    ret
+  end
+  if eq opId TI_OP_FP8_E4M3_BLOCK_GEMM
+    ctWriteAll fd ti_s_op27
+    ret
+  end
+  if eq opId TI_OP_FP8_E5M2_BLOCK_GEMM
+    ctWriteAll fd ti_s_op28
+    ret
+  end
+  if eq opId TI_OP_FP8_MOE_GROUPED_GEMM
+    ctWriteAll fd ti_s_op29
+    ret
+  end
+  if eq opId TI_OP_FSDP2_FP8_CAST
+    ctWriteAll fd ti_s_op30
+    ret
+  end
+  if eq opId TI_OP_GLIMMER_NVFP4_GEMV
+    ctWriteAll fd ti_s_op31
+    ret
+  end
+  if eq opId TI_OP_GLIMMER_CENTERED_RMSNORM
+    ctWriteAll fd ti_s_op32
+    ret
+  end
+  if eq opId TI_OP_GLIMMER_GQA16_ATTN
+    ctWriteAll fd ti_s_op33
+    ret
+  end
+  if eq opId TI_OP_GLIMMER_LOGIT_SOFTCAP
+    ctWriteAll fd ti_s_op34
+    ret
+  end
+  if eq opId TI_OP_MXFP4_B32_GEMV
+    ctWriteAll fd ti_s_op35
+    ret
+  end
+  if eq opId TI_OP_MXFP4_B32_MOE_GEMM
+    ctWriteAll fd ti_s_op36
+    ret
+  end
+  if eq opId TI_OP_CLAMPED_RELU2
+    ctWriteAll fd ti_s_op37
+    ret
+  end
+  if eq opId TI_OP_ROUTER_SIGMOID_TOP10
+    ctWriteAll fd ti_s_op38
+    ret
+  end
+  if eq opId TI_OP_LATENT_RMSNORM
+    ctWriteAll fd ti_s_op39
+    ret
+  end
+  if eq opId TI_OP_GDP_CONV1D
+    ctWriteAll fd ti_s_op40
+    ret
+  end
+  if eq opId TI_OP_GDP_STEP_H3
+    ctWriteAll fd ti_s_op41
+    ret
+  end
+  if eq opId TI_OP_GDP_OUT_GATE
+    ctWriteAll fd ti_s_op42
+    ret
+  end
+  if eq opId TI_OP_WIDE_RESIDUAL_RMS
+    ctWriteAll fd ti_s_op43
+    ret
+  end
+  if eq opId TI_OP_SPARSE_MQA_FP8
+    ctWriteAll fd ti_s_op44
+    ret
+  end
+  if eq opId TI_OP_DSA_INDEXER_FP8
+    ctWriteAll fd ti_s_op45
+    ret
+  end
+  ctWriteAll fd ti_s_unk
+end
+
+fn ti_build_fp8_gemv to void
+  put ti_op_id 0 TI_OP_FP8_GEMV
+  put ti_acc_regs 0 12
+  ti_set_reqs 4096 256 0 0 1536
+  n0 = ti_add_node TI_PRIM_BIT_UNPACK 0 1 16 64
+  ti_set_node_meta n0 8 2048 or TI_NF_BITSHIFT TI_NF_CONTRACTION_OFF TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_ORDERED_REDUCE 1 1 16 64
+  ti_set_node_meta n1 4 2048 TI_NF_CONTRACTION_OFF n0
+end
+
+fn ti_build_mxfp4_gemv to void
+  put ti_op_id 0 TI_OP_MXFP4_GEMV
+  put ti_acc_regs 0 12
+  ti_set_reqs 4096 256 0 0 1792
+  n0 = ti_add_node TI_PRIM_BIT_UNPACK 0 1 16 64
+  ti_set_node_meta n0 10 2048 or TI_NF_BITSHIFT TI_NF_CONTRACTION_OFF TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_ORDERED_REDUCE 1 1 16 64
+  ti_set_node_meta n1 4 2048 TI_NF_CONTRACTION_OFF n0
+end
+
+fn ti_build_rope_f32 to void
+  put ti_op_id 0 TI_OP_ROPE_F32
+  put ti_acc_regs 0 8
+  ti_set_reqs 2048 128 0 0 1024
+  n0 = ti_add_node TI_PRIM_PERSISTENT_LOOP 0 1 64 2
+  ti_set_node_meta n0 4 0 TI_NF_PERSISTENT TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_ORDERED_REDUCE 1 1 64 2
+  ti_set_node_meta n1 6 2048 TI_NF_CONTRACTION_OFF n0
+end
+
+fn ti_build_sdpa_tile swapOrd ulong to void
+  put ti_op_id 0 TI_OP_SDPA_TILE
+  put ti_acc_regs 0 16
+  ti_set_reqs 16384 1024 0 0 3072
+  n0 = ti_add_node TI_PRIM_PERSISTENT_LOOP 0 16 16 64
+  ti_set_node_meta n0 4 0 or TI_NF_PERSISTENT TI_NF_CAUSAL TI_NO_DEP
+  n1 = ulong 0
+  n2 = ulong 0
+  if eq swapOrd 0
+    n1 = ti_add_node TI_PRIM_SYSTOLIC_MMA 1 16 16 64
+    ti_set_node_meta n1 12 8192 or TI_NF_CAUSAL TI_NF_CONTRACTION_OFF n0
+    n2 = ti_add_node TI_PRIM_ORDERED_REDUCE 1 16 16 1
+    ti_set_node_meta n2 8 4096 or TI_NF_ALIBI TI_NF_CONTRACTION_OFF n0
+  else
+    n2 = ti_add_node TI_PRIM_ORDERED_REDUCE 1 16 16 1
+    ti_set_node_meta n2 8 4096 or TI_NF_ALIBI TI_NF_CONTRACTION_OFF n0
+    n1 = ti_add_node TI_PRIM_SYSTOLIC_MMA 1 16 16 64
+    ti_set_node_meta n1 12 8192 or TI_NF_CAUSAL TI_NF_CONTRACTION_OFF n0
+  end
+  n3 = ti_add_node TI_PRIM_ORDERED_REDUCE 2 16 16 64
+  ti_set_node_meta n3 4 4096 TI_NF_CONTRACTION_OFF n1
+end
+
+fn ti_build_xmx_dpas to void
+  put ti_op_id 0 TI_OP_XMX_DPAS_BF16
+  put ti_acc_regs 0 16
+  ti_set_reqs 8192 512 16 128 1536
+  n0 = ti_add_node TI_PRIM_BIT_UNPACK 0 8 16 16
+  ti_set_node_meta n0 6 4096 TI_NF_XMX TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_SYSTOLIC_MMA 1 8 16 16
+  ti_set_node_meta n1 10 4096 or TI_NF_XMX TI_NF_CONTRACTION_OFF n0
+end
+
+fn ti_build_gdn_step to void
+  put ti_op_id 0 TI_OP_GDN_STEP
+  put ti_acc_regs 0 14
+  ti_set_reqs 12288 512 0 0 2304
+  n0 = ti_add_node TI_PRIM_PERSISTENT_LOOP 0 16 16 32
+  ti_set_node_meta n0 4 0 or TI_NF_PERSISTENT TI_NF_GDN_STATE TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_BIT_UNPACK 1 16 16 32
+  ti_set_node_meta n1 8 4096 or TI_NF_BITSHIFT TI_NF_GDN_STATE n0
+  n2 = ti_add_node TI_PRIM_ORDERED_REDUCE 2 16 16 32
+  ti_set_node_meta n2 8 8192 or TI_NF_GDN_STATE TI_NF_CONTRACTION_OFF n1
+end
+
+fn ti_build_mxfp4_moe swapOrd ulong to void
+  put ti_op_id 0 TI_OP_MXFP4_MOE_GEMM
+  put ti_acc_regs 0 20
+  ti_set_reqs 32768 4096 0 0 3584
+  n0 = ti_add_node TI_PRIM_PERSISTENT_LOOP 0 16 32 64
+  ti_set_node_meta n0 6 4096 or TI_NF_PERSISTENT TI_NF_MSDF_PRUNE TI_NO_DEP
+  n1 = ulong 0
+  n2 = ulong 0
+  if eq swapOrd 0
+    n1 = ti_add_node TI_PRIM_BIT_UNPACK 1 16 32 64
+    ti_set_node_meta n1 12 8192 or TI_NF_BITSHIFT TI_NF_CONTRACTION_OFF n0
+    n2 = ti_add_node TI_PRIM_ORDERED_REDUCE 1 16 32 1
+    ti_set_node_meta n2 6 4096 or TI_NF_MSDF_PRUNE TI_NF_CONTRACTION_OFF n0
+  else
+    n2 = ti_add_node TI_PRIM_ORDERED_REDUCE 1 16 32 1
+    ti_set_node_meta n2 6 4096 or TI_NF_MSDF_PRUNE TI_NF_CONTRACTION_OFF n0
+    n1 = ti_add_node TI_PRIM_BIT_UNPACK 1 16 32 64
+    ti_set_node_meta n1 12 8192 or TI_NF_BITSHIFT TI_NF_CONTRACTION_OFF n0
+  end
+  n3 = ti_add_node TI_PRIM_SYSTOLIC_MMA 2 16 32 64
+  ti_set_node_meta n3 10 16384 TI_NF_CONTRACTION_OFF n1
+end
+
+fn ti_build_rmsnorm_moe swapOrd ulong to void
+  put ti_op_id 0 TI_OP_RMSNORM_MOE
+  put ti_acc_regs 0 20
+  ti_set_reqs 32768 4096 0 0 4096
+  n0 = ti_add_node TI_PRIM_PERSISTENT_LOOP 0 16 32 64
+  ti_set_node_meta n0 4 4096 or TI_NF_PERSISTENT TI_NF_RMSNORM TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_ORDERED_REDUCE 1 1 32 16
+  ti_set_node_meta n1 8 4096 or TI_NF_RMSNORM TI_NF_CONTRACTION_OFF n0
+  n2 = ulong 0
+  n3 = ulong 0
+  if eq swapOrd 0
+    n2 = ti_add_node TI_PRIM_BIT_UNPACK 2 16 32 64
+    ti_set_node_meta n2 12 8192 or TI_NF_BITSHIFT TI_NF_CONTRACTION_OFF n1
+    n3 = ti_add_node TI_PRIM_ORDERED_REDUCE 2 16 32 1
+    ti_set_node_meta n3 6 4096 or TI_NF_MSDF_PRUNE TI_NF_CONTRACTION_OFF n1
+  else
+    n3 = ti_add_node TI_PRIM_ORDERED_REDUCE 2 16 32 1
+    ti_set_node_meta n3 6 4096 or TI_NF_MSDF_PRUNE TI_NF_CONTRACTION_OFF n1
+    n2 = ti_add_node TI_PRIM_BIT_UNPACK 2 16 32 64
+    ti_set_node_meta n2 12 8192 or TI_NF_BITSHIFT TI_NF_CONTRACTION_OFF n1
+  end
+  n4 = ti_add_node TI_PRIM_SYSTOLIC_MMA 3 16 32 64
+  ti_set_node_meta n4 10 16384 TI_NF_CONTRACTION_OFF n2
+end
+
+fn ti_build_sm90_gemv opId ulong acc ulong r0 ulong r1 ulong smem ulong l2kb ulong cryst ulong kdim ulong to void
+  put ti_op_id 0 opId
+  put ti_acc_regs 0 acc
+  ti_set_reqs smem l2kb 32 0 cryst
+  n0 = ti_add_node TI_PRIM_BIT_UNPACK 0 1 1 kdim
+  ti_set_node_meta n0 r0 smem or TI_NF_BITSHIFT TI_NF_CONTRACTION_OFF TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_ORDERED_REDUCE 1 1 1 kdim
+  ti_set_node_meta n1 r1 0 TI_NF_CONTRACTION_OFF n0
+end
+
+fn ti_build_sm90_attn256 to void
+  put ti_op_id 0 TI_OP_ATTN256_PART
+  put ti_acc_regs 0 16
+  ti_set_reqs 0 256 32 0 2688
+  n0 = ti_add_node TI_PRIM_PERSISTENT_LOOP 0 1 256 32
+  ti_set_node_meta n0 12 0 or TI_NF_PERSISTENT TI_NF_CAUSAL TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_ORDERED_REDUCE 1 1 256 32
+  ti_set_node_meta n1 12 0 TI_NF_CONTRACTION_OFF n0
+end
+
+fn tiBuildStressDag nNodes ulong to bool
+  if eq nNodes 0
+    ret false
+  end
+  tiReset
+  put ti_op_id 0 99
+  put ti_acc_regs 0 8
+  ti_set_reqs 8192 512 0 0 2048
+  prev = TI_NO_DEP
+  for i ulong nNodes bound 1048576
+    st = mul i 2
+    nid = ti_add_node add 1 rem i 4 st 16 32 64
+    ti_set_node_meta nid 2 64 TI_NF_CONTRACTION_OFF prev
+    prev = nid
+  end
+  ret true
+end
+
+note Physics-driven schedule lowering for host CPU NEON (exec=0, smem=0, L1-tiled <=64 KiB, scalar GPR<=10 + NEON v0..v31)
+fn tiAdaptCpuNeonSchedule to void
+  put ti_acc_regs 0 6
+  put ti_req_smem 0 0
+  put ti_req_l2_kb 0 64
+  put ti_req_subg 0 4
+  n = get ti_ncnt 0
+  for i ulong n bound 1048576
+    tiNPut i TI_F_SMEM 0
+    if gt tiNGet i TI_F_REGS 2
+      tiNPut i TI_F_REGS 2
+    end
+  end
+end
+
+note Recipe 16: Intel TSNC 3-layer PBR neural texture MLP decoder (12 -> 32 -> 32 -> 9, zero spills)
+fn ti_build_tsnc_mlp_decode to void
+  put ti_op_id 0 TI_OP_TSNC_MLP_DECODE
+  put ti_acc_regs 0 16
+  ti_set_reqs 0 16 0 0 4096
+  n0 = ti_add_node TI_PRIM_BIT_UNPACK 0 1 12 4
+  ti_set_node_meta n0 12 0 TI_NF_BITSHIFT TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_SYSTOLIC_MMA 1 32 1 12
+  ti_set_node_meta n1 12 0 TI_NF_CONTRACTION_OFF n0
+  n2 = ti_add_node TI_PRIM_SYSTOLIC_MMA 2 32 1 32
+  ti_set_node_meta n2 12 0 TI_NF_CONTRACTION_OFF n1
+  n3 = ti_add_node TI_PRIM_ORDERED_REDUCE 3 9 1 32
+  ti_set_node_meta n3 9 0 TI_NF_CONTRACTION_OFF n2
+  ti_bind_reset
+  ti_bind_add 0 TI_BIND_UNIFORM TI_ELEM_U32
+  ti_bind_add 1 TI_BIND_RO TI_ELEM_U32
+  ti_bind_add 2 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 3 TI_BIND_RW TI_ELEM_U32
+end
+
+note Recipe 17: Cooperative Vector Matrix-Vector Multiply (multi-buffer)
+fn ti_build_coop_vec_matvec to void
+  put ti_op_id 0 TI_OP_COOP_VEC_MATVEC
+  put ti_acc_regs 0 16
+  ti_set_reqs 4096 256 0 0 2048
+  n0 = ti_add_node TI_PRIM_SYSTOLIC_MMA 0 32 1 32
+  ti_set_node_meta n0 12 2048 TI_NF_CONTRACTION_OFF TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_ORDERED_REDUCE 1 32 1 32
+  ti_set_node_meta n1 8 2048 TI_NF_CONTRACTION_OFF n0
+  ti_bind_reset
+  ti_bind_add 0 TI_BIND_UNIFORM TI_ELEM_U32
+  ti_bind_add 1 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 2 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 3 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 4 TI_BIND_RW TI_ELEM_F32
+end
+
+note Recipe 18: Quantized INT4 GEMM
+fn ti_build_quant_int4_gemm to void
+  put ti_op_id 0 TI_OP_QUANT_INT4_GEMM
+  put ti_acc_regs 0 16
+  ti_set_reqs 8192 512 0 0 2560
+  n0 = ti_add_node TI_PRIM_BIT_UNPACK 0 16 16 64
+  ti_set_node_meta n0 10 4096 or TI_NF_BITSHIFT TI_NF_CONTRACTION_OFF TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_SYSTOLIC_MMA 1 16 16 64
+  ti_set_node_meta n1 12 4096 TI_NF_CONTRACTION_OFF n0
+  ti_bind_reset
+  ti_bind_add 0 TI_BIND_UNIFORM TI_ELEM_U32
+  ti_bind_add 1 TI_BIND_RO TI_ELEM_U32
+  ti_bind_add 2 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 3 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 4 TI_BIND_RW TI_ELEM_F32
+end
+
+note Recipe 19: Cooperative Flash Attention
+fn ti_build_flash_attn_coop to void
+  put ti_op_id 0 TI_OP_FLASH_ATTN_COOP
+  put ti_acc_regs 0 16
+  ti_set_reqs 16384 512 0 0 3072
+  n0 = ti_add_node TI_PRIM_PERSISTENT_LOOP 0 16 16 64
+  ti_set_node_meta n0 8 4096 or TI_NF_PERSISTENT TI_NF_CAUSAL TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_SYSTOLIC_MMA 1 16 16 64
+  ti_set_node_meta n1 12 8192 or TI_NF_CAUSAL TI_NF_CONTRACTION_OFF n0
+  n2 = ti_add_node TI_PRIM_ORDERED_REDUCE 2 16 16 64
+  ti_set_node_meta n2 8 4096 TI_NF_CONTRACTION_OFF n1
+  ti_bind_reset
+  ti_bind_add 0 TI_BIND_UNIFORM TI_ELEM_U32
+  ti_bind_add 1 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 2 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 3 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 4 TI_BIND_RW TI_ELEM_F32
+end
+
+note Recipe 20: TSNC GPU-Resident Training Step (3-pass deterministic fwd+bwd, workgroup reduce, Adam)
+fn ti_build_tsnc_mlp_train_step to void
+  put ti_op_id 0 TI_OP_TSNC_MLP_TRAIN_STEP
+  put ti_acc_regs 0 16
+  ti_set_reqs 8192 512 0 0 4096
+  n0 = ti_add_node TI_PRIM_BIT_UNPACK 0 1 12 4
+  ti_set_node_meta n0 12 0 TI_NF_BITSHIFT TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_SYSTOLIC_MMA 1 64 1 12
+  ti_set_node_meta n1 14 4096 TI_NF_CONTRACTION_OFF n0
+  n2 = ti_add_node TI_PRIM_ORDERED_REDUCE 2 64 1 64
+  ti_set_node_meta n2 12 4096 TI_NF_CONTRACTION_OFF n1
+  n3 = ti_add_node TI_PRIM_PERSISTENT_LOOP 3 64 1 1
+  ti_set_node_meta n3 8 0 or TI_NF_PERSISTENT TI_NF_CONTRACTION_OFF n2
+  ti_bind_reset
+  ti_bind_add 0 TI_BIND_UNIFORM TI_ELEM_U32
+  ti_bind_add 1 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 2 TI_BIND_RW TI_ELEM_F32
+  ti_bind_add 3 TI_BIND_RW TI_ELEM_F32
+  ti_bind_add 4 TI_BIND_RW TI_ELEM_F32
+  ti_bind_add 5 TI_BIND_RW TI_ELEM_F32
+end
+
+note Recipe 21: 4D SU(3) 8-generator Gell-Mann 5-operator Schwinger-Dyson score matching (5x5 Gram + 5 RHS, zero spills)
+fn ti_build_su3_sd5_score to void
+  put ti_op_id 0 TI_OP_SU3_SD5_SCORE
+  put ti_acc_regs 0 20
+  ti_set_reqs 0 16 0 0 4096
+  n0 = ti_add_node TI_PRIM_BIT_UNPACK 0 5 8 1
+  ti_set_node_meta n0 8 0 TI_NF_CONTRACTION_OFF TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_SYSTOLIC_MMA 1 5 5 8
+  ti_set_node_meta n1 15 0 TI_NF_CONTRACTION_OFF n0
+  n2 = ti_add_node TI_PRIM_ORDERED_REDUCE 2 15 1 8
+  ti_set_node_meta n2 15 0 TI_NF_CONTRACTION_OFF n1
+  n3 = ti_add_node TI_PRIM_ORDERED_REDUCE 3 5 1 1
+  ti_set_node_meta n3 5 0 TI_NF_CONTRACTION_OFF n2
+  ti_bind_reset
+  ti_bind_add 0 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 1 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 2 TI_BIND_RW TI_ELEM_F32
+end
+
+note Recipe 22..25: OMGS01 SM121 Training & Register-Unpack Ops
+fn ti_build_omg_nvfp4_fwd to void
+  put ti_op_id 0 TI_OP_OMG_NVFP4_GEMM_FWD
+  put ti_acc_regs 0 16
+  ti_set_reqs 0 128 32 1 4096
+  n0 = ti_add_node TI_PRIM_BIT_UNPACK 0 16 16 8
+  ti_set_node_meta n0 10 0 TI_NF_BITSHIFT TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_SYSTOLIC_MMA 1 16 8 64
+  ti_set_node_meta n1 16 0 TI_NF_CONTRACTION_OFF n0
+  n2 = ti_add_node TI_PRIM_ORDERED_REDUCE 2 16 8 1
+  ti_set_node_meta n2 8 0 TI_NF_CONTRACTION_OFF n1
+  ti_bind_reset
+  ti_bind_add 0 TI_BIND_RO TI_ELEM_U32
+  ti_bind_add 1 TI_BIND_RO TI_ELEM_U32
+  ti_bind_add 2 TI_BIND_RW TI_ELEM_F32
+end
+
+fn ti_build_omg_nvfp4_bwd to void
+  put ti_op_id 0 TI_OP_OMG_NVFP4_GEMM_BWD
+  put ti_acc_regs 0 16
+  ti_set_reqs 0 128 32 1 4096
+  n0 = ti_add_node TI_PRIM_BIT_UNPACK 0 16 16 8
+  ti_set_node_meta n0 10 0 TI_NF_BITSHIFT TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_SYSTOLIC_MMA 1 16 8 64
+  ti_set_node_meta n1 16 0 TI_NF_CONTRACTION_OFF n0
+  n2 = ti_add_node TI_PRIM_ORDERED_REDUCE 2 16 8 1
+  ti_set_node_meta n2 8 0 TI_NF_CONTRACTION_OFF n1
+  ti_bind_reset
+  ti_bind_add 0 TI_BIND_RO TI_ELEM_U32
+  ti_bind_add 1 TI_BIND_RO TI_ELEM_U32
+  ti_bind_add 2 TI_BIND_RW TI_ELEM_F32
+end
+
+fn ti_build_omg_adamw to void
+  put ti_op_id 0 TI_OP_OMG_ADAMW_STEP
+  put ti_acc_regs 0 12
+  ti_set_reqs 0 64 32 0 4096
+  n0 = ti_add_node TI_PRIM_BIT_UNPACK 0 1 1 64
+  ti_set_node_meta n0 10 0 TI_NF_CONTRACTION_OFF TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_ORDERED_REDUCE 1 1 1 1
+  ti_set_node_meta n1 10 0 TI_NF_CONTRACTION_OFF n0
+  ti_bind_reset
+  ti_bind_add 0 TI_BIND_RW TI_ELEM_F32
+  ti_bind_add 1 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 2 TI_BIND_RW TI_ELEM_F32
+  ti_bind_add 3 TI_BIND_RW TI_ELEM_F32
+end
+
+fn ti_build_omg_unpack_gemm to void
+  put ti_op_id 0 TI_OP_OMG_UNPACK_GEMM
+  put ti_acc_regs 0 16
+  ti_set_reqs 0 128 32 1 4096
+  n0 = ti_add_node TI_PRIM_BIT_UNPACK 0 16 16 8
+  ti_set_node_meta n0 12 0 TI_NF_BITSHIFT TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_SYSTOLIC_MMA 1 16 8 64
+  ti_set_node_meta n1 16 0 TI_NF_CONTRACTION_OFF n0
+  n2 = ti_add_node TI_PRIM_ORDERED_REDUCE 2 16 8 1
+  ti_set_node_meta n2 8 0 TI_NF_CONTRACTION_OFF n1
+  ti_bind_reset
+  ti_bind_add 0 TI_BIND_RO TI_ELEM_U32
+  ti_bind_add 1 TI_BIND_RO TI_ELEM_U32
+  ti_bind_add 2 TI_BIND_RW TI_ELEM_F32
+end
+
+note Recipe 26..30: BF16 & FP8 E4M3/E5M2 Block-Scaled GEMM, MoE Grouped GEMM, and FSDP2 Float8 Cast
+fn ti_build_bf16_block_gemm to void
+  put ti_op_id 0 TI_OP_BF16_BLOCK_GEMM
+  put ti_acc_regs 0 16
+  ti_set_reqs 1280 512 32 1 4096
+  n0 = ti_add_node TI_PRIM_BIT_UNPACK 0 16 16 32
+  ti_set_node_meta n0 10 0 TI_NF_BITSHIFT TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_SYSTOLIC_MMA 1 16 16 32
+  ti_set_node_meta n1 14 1280 TI_NF_CONTRACTION_OFF n0
+  n2 = ti_add_node TI_PRIM_ORDERED_REDUCE 2 16 16 1
+  ti_set_node_meta n2 8 0 TI_NF_CONTRACTION_OFF n1
+  ti_bind_reset
+  ti_bind_add 0 TI_BIND_RO TI_ELEM_U32
+  ti_bind_add 1 TI_BIND_RO TI_ELEM_U32
+  ti_bind_add 2 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 3 TI_BIND_RW TI_ELEM_F32
+end
+
+fn ti_build_fp8_e4m3_block_gemm to void
+  put ti_op_id 0 TI_OP_FP8_E4M3_BLOCK_GEMM
+  put ti_acc_regs 0 16
+  ti_set_reqs 1280 512 32 1 4096
+  n0 = ti_add_node TI_PRIM_BIT_UNPACK 0 16 16 64
+  ti_set_node_meta n0 12 0 TI_NF_BITSHIFT TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_SYSTOLIC_MMA 1 16 16 64
+  ti_set_node_meta n1 14 1280 TI_NF_CONTRACTION_OFF n0
+  n2 = ti_add_node TI_PRIM_ORDERED_REDUCE 2 16 16 1
+  ti_set_node_meta n2 8 0 TI_NF_CONTRACTION_OFF n1
+  ti_bind_reset
+  ti_bind_add 0 TI_BIND_RO TI_ELEM_U32
+  ti_bind_add 1 TI_BIND_RO TI_ELEM_U32
+  ti_bind_add 2 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 3 TI_BIND_RW TI_ELEM_F32
+end
+
+fn ti_build_fp8_e5m2_block_gemm to void
+  put ti_op_id 0 TI_OP_FP8_E5M2_BLOCK_GEMM
+  put ti_acc_regs 0 16
+  ti_set_reqs 1280 512 32 1 4096
+  n0 = ti_add_node TI_PRIM_BIT_UNPACK 0 16 16 64
+  ti_set_node_meta n0 12 0 TI_NF_BITSHIFT TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_SYSTOLIC_MMA 1 16 16 64
+  ti_set_node_meta n1 14 1280 TI_NF_CONTRACTION_OFF n0
+  n2 = ti_add_node TI_PRIM_ORDERED_REDUCE 2 16 16 1
+  ti_set_node_meta n2 8 0 TI_NF_CONTRACTION_OFF n1
+  ti_bind_reset
+  ti_bind_add 0 TI_BIND_RO TI_ELEM_U32
+  ti_bind_add 1 TI_BIND_RO TI_ELEM_U32
+  ti_bind_add 2 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 3 TI_BIND_RW TI_ELEM_F32
+end
+
+fn ti_build_fp8_moe_grouped_gemm to void
+  put ti_op_id 0 TI_OP_FP8_MOE_GROUPED_GEMM
+  put ti_acc_regs 0 16
+  ti_set_reqs 1280 512 32 1 4096
+  n0 = ti_add_node TI_PRIM_PERSISTENT_LOOP 0 16 32 64
+  ti_set_node_meta n0 8 0 or TI_NF_PERSISTENT TI_NF_MSDF_PRUNE TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_BIT_UNPACK 1 16 32 64
+  ti_set_node_meta n1 12 1280 or TI_NF_BITSHIFT TI_NF_CONTRACTION_OFF n0
+  n2 = ti_add_node TI_PRIM_SYSTOLIC_MMA 2 16 32 64
+  ti_set_node_meta n2 14 1280 TI_NF_CONTRACTION_OFF n1
+  n3 = ti_add_node TI_PRIM_ORDERED_REDUCE 3 16 32 1
+  ti_set_node_meta n3 8 0 TI_NF_CONTRACTION_OFF n2
+  ti_bind_reset
+  ti_bind_add 0 TI_BIND_RO TI_ELEM_U32
+  ti_bind_add 1 TI_BIND_RO TI_ELEM_U32
+  ti_bind_add 2 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 3 TI_BIND_RW TI_ELEM_F32
+end
+
+fn ti_build_fsdp2_fp8_cast to void
+  put ti_op_id 0 TI_OP_FSDP2_FP8_CAST
+  put ti_acc_regs 0 12
+  ti_set_reqs 1280 256 32 0 4096
+  n0 = ti_add_node TI_PRIM_BIT_UNPACK 0 1 64 16
+  ti_set_node_meta n0 10 0 TI_NF_BITSHIFT TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_ORDERED_REDUCE 1 1 64 16
+  ti_set_node_meta n1 10 0 TI_NF_CONTRACTION_OFF n0
+  ti_bind_reset
+  ti_bind_add 0 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 1 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 2 TI_BIND_RW TI_ELEM_U32
+end
+
+note Recipe 31..34: Meta Muse Glimmer 1.5 (30B NVFP4) canonical SM121 Blackwell recipes
+fn ti_build_glimmer_nvfp4_gemv to void
+  put ti_op_id 0 TI_OP_GLIMMER_NVFP4_GEMV
+  put ti_acc_regs 0 16
+  ti_set_reqs 1280 512 32 16 4096
+  n0 = ti_add_node TI_PRIM_BIT_UNPACK 0 1 16 16
+  ti_set_node_meta n0 12 0 or TI_NF_BITSHIFT TI_NF_CONTRACTION_OFF TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_SYSTOLIC_MMA 1 1 16 6656
+  ti_set_node_meta n1 14 1280 TI_NF_CONTRACTION_OFF n0
+  n2 = ti_add_node TI_PRIM_ORDERED_REDUCE 2 1 16 1
+  ti_set_node_meta n2 8 0 TI_NF_CONTRACTION_OFF n1
+  ti_bind_reset
+  ti_bind_add 0 TI_BIND_RO TI_ELEM_U32
+  ti_bind_add 1 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 2 TI_BIND_RW TI_ELEM_F32
+end
+
+fn ti_build_glimmer_centered_rmsnorm to void
+  put ti_op_id 0 TI_OP_GLIMMER_CENTERED_RMSNORM
+  put ti_acc_regs 0 14
+  ti_set_reqs 2048 256 32 0 4096
+  n0 = ti_add_node TI_PRIM_PERSISTENT_LOOP 0 1 6656 16
+  ti_set_node_meta n0 8 0 or TI_NF_PERSISTENT or TI_NF_RMSNORM TI_NF_CENTERED_NORM TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_ORDERED_REDUCE 1 1 6656 16
+  ti_set_node_meta n1 14 2048 or TI_NF_RMSNORM or TI_NF_CENTERED_NORM TI_NF_CONTRACTION_OFF n0
+  n2 = ti_add_node TI_PRIM_ORDERED_REDUCE 2 1 6656 1
+  ti_set_node_meta n2 10 0 or TI_NF_CENTERED_NORM TI_NF_CONTRACTION_OFF n1
+  ti_bind_reset
+  ti_bind_add 0 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 1 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 2 TI_BIND_RW TI_ELEM_F32
+end
+
+fn ti_build_glimmer_gqa16_attn swapOrd ulong to void
+  put ti_op_id 0 TI_OP_GLIMMER_GQA16_ATTN
+  put ti_acc_regs 0 18
+  ti_set_reqs 16384 1024 32 0 4096
+  n0 = ti_add_node TI_PRIM_PERSISTENT_LOOP 0 16 128 2048
+  ti_set_node_meta n0 8 4096 or TI_NF_PERSISTENT or TI_NF_CAUSAL TI_NF_SLIDING_WINDOW TI_NO_DEP
+  n1 = ulong 0
+  n2 = ulong 0
+  if eq swapOrd 0
+    n1 = ti_add_node TI_PRIM_SYSTOLIC_MMA 1 16 128 128
+    ti_set_node_meta n1 12 8192 or TI_NF_CAUSAL or TI_NF_SLIDING_WINDOW TI_NF_CONTRACTION_OFF n0
+    n2 = ti_add_node TI_PRIM_ORDERED_REDUCE 1 16 128 1
+    ti_set_node_meta n2 8 4096 or TI_NF_SLIDING_WINDOW TI_NF_CONTRACTION_OFF n0
+  else
+    n2 = ti_add_node TI_PRIM_ORDERED_REDUCE 1 16 128 1
+    ti_set_node_meta n2 8 4096 or TI_NF_SLIDING_WINDOW TI_NF_CONTRACTION_OFF n0
+    n1 = ti_add_node TI_PRIM_SYSTOLIC_MMA 1 16 128 128
+    ti_set_node_meta n1 12 8192 or TI_NF_CAUSAL or TI_NF_SLIDING_WINDOW TI_NF_CONTRACTION_OFF n0
+  end
+  n3 = ti_add_node TI_PRIM_ORDERED_REDUCE 2 16 128 128
+  ti_set_node_meta n3 8 4096 or TI_NF_CAUSAL TI_NF_CONTRACTION_OFF n1
+  ti_bind_reset
+  ti_bind_add 0 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 1 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 2 TI_BIND_RW TI_ELEM_F32
+end
+
+fn ti_build_glimmer_logit_softcap to void
+  put ti_op_id 0 TI_OP_GLIMMER_LOGIT_SOFTCAP
+  put ti_acc_regs 0 12
+  ti_set_reqs 0 256 32 0 4096
+  n0 = ti_add_node TI_PRIM_PERSISTENT_LOOP 0 1 202048 1
+  ti_set_node_meta n0 8 0 or TI_NF_PERSISTENT TI_NF_LOGIT_SOFTCAP TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_ORDERED_REDUCE 1 1 202048 1
+  ti_set_node_meta n1 12 0 or TI_NF_LOGIT_SOFTCAP TI_NF_CONTRACTION_OFF n0
+  ti_bind_reset
+  ti_bind_add 0 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 1 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 2 TI_BIND_RW TI_ELEM_F32
+end
+
+note Recipe 35..39: NemoChonk-Nano Block-32 SoA MXFP4, Clamped ReLU2, Top-10 Sigmoid Router, Latent RMSNorm
+fn ti_build_mxfp4_b32_gemv to void
+  put ti_op_id 0 TI_OP_MXFP4_B32_GEMV
+  put ti_acc_regs 0 16
+  ti_set_reqs 0 256 32 0 4096
+  n0 = ti_add_node TI_PRIM_BIT_UNPACK 0 1 1 32
+  ti_set_node_meta n0 12 0 or TI_NF_BITSHIFT TI_NF_CONTRACTION_OFF TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_ORDERED_REDUCE 1 1 1 32
+  ti_set_node_meta n1 8 0 TI_NF_CONTRACTION_OFF n0
+  ti_bind_reset
+  ti_bind_add 0 TI_BIND_RO TI_ELEM_U32
+  ti_bind_add 1 TI_BIND_RO TI_ELEM_U32
+  ti_bind_add 2 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 3 TI_BIND_RW TI_ELEM_F32
+end
+
+fn ti_build_mxfp4_b32_moe to void
+  put ti_op_id 0 TI_OP_MXFP4_B32_MOE_GEMM
+  put ti_acc_regs 0 20
+  ti_set_reqs 0 512 32 0 4096
+  n0 = ti_add_node TI_PRIM_PERSISTENT_LOOP 0 10 1 32
+  ti_set_node_meta n0 6 0 TI_NF_PERSISTENT TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_BIT_UNPACK 1 10 1 32
+  ti_set_node_meta n1 12 0 or TI_NF_BITSHIFT TI_NF_CONTRACTION_OFF n0
+  n2 = ti_add_node TI_PRIM_ORDERED_REDUCE 2 10 1 32
+  ti_set_node_meta n2 8 0 TI_NF_CONTRACTION_OFF n1
+  ti_bind_reset
+  ti_bind_add 0 TI_BIND_RO TI_ELEM_U32
+  ti_bind_add 1 TI_BIND_RO TI_ELEM_U32
+  ti_bind_add 2 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 3 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 4 TI_BIND_RW TI_ELEM_F32
+end
+
+fn ti_build_clamped_relu2 to void
+  put ti_op_id 0 TI_OP_CLAMPED_RELU2
+  put ti_acc_regs 0 12
+  ti_set_reqs 0 128 32 0 2048
+  n0 = ti_add_node TI_PRIM_PERSISTENT_LOOP 0 1 1 1
+  ti_set_node_meta n0 8 0 TI_NF_PERSISTENT TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_ORDERED_REDUCE 1 1 1 1
+  ti_set_node_meta n1 8 0 TI_NF_CONTRACTION_OFF n0
+  ti_bind_reset
+  ti_bind_add 0 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 1 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 2 TI_BIND_RW TI_ELEM_F32
+end
+
+fn ti_build_router_sig_top10 to void
+  put ti_op_id 0 TI_OP_ROUTER_SIGMOID_TOP10
+  put ti_acc_regs 0 20
+  ti_set_reqs 0 256 32 0 4096
+  n0 = ti_add_node TI_PRIM_PERSISTENT_LOOP 0 1 512 1
+  ti_set_node_meta n0 8 0 TI_NF_PERSISTENT TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_ORDERED_REDUCE 1 1 512 10
+  ti_set_node_meta n1 12 0 TI_NF_CONTRACTION_OFF n0
+  ti_bind_reset
+  ti_bind_add 0 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 1 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 2 TI_BIND_RW TI_ELEM_U32
+  ti_bind_add 3 TI_BIND_RW TI_ELEM_F32
+end
+
+fn ti_build_latent_rmsnorm to void
+  put ti_op_id 0 TI_OP_LATENT_RMSNORM
+  put ti_acc_regs 0 16
+  ti_set_reqs 0 256 32 0 4096
+  n0 = ti_add_node TI_PRIM_PERSISTENT_LOOP 0 1 768 1
+  ti_set_node_meta n0 8 0 or TI_NF_PERSISTENT TI_NF_RMSNORM TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_ORDERED_REDUCE 1 1 768 1
+  ti_set_node_meta n1 10 0 or TI_NF_RMSNORM TI_NF_CONTRACTION_OFF n0
+  ti_bind_reset
+  ti_bind_add 0 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 1 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 2 TI_BIND_RW TI_ELEM_F32
+end
+
+note Recipes 36..41: NemoChonk-Nano M2 (GDP H=3 + 3-stream wide residual) and M3 (Sparse MQA + DSA FP8)
+fn ti_build_gdp_conv1d to void
+  put ti_op_id 0 TI_OP_GDP_CONV1D
+  put ti_acc_regs 0 12
+  ti_set_reqs 0 128 32 0 2048
+  n0 = ti_add_node TI_PRIM_PERSISTENT_LOOP 0 1 1 4
+  ti_set_node_meta n0 8 0 or TI_NF_PERSISTENT TI_NF_GDN_STATE TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_ORDERED_REDUCE 1 1 1 4
+  ti_set_node_meta n1 8 0 or TI_NF_GDN_STATE TI_NF_CONTRACTION_OFF n0
+  ti_bind_reset
+  ti_bind_add 0 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 1 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 2 TI_BIND_RW TI_ELEM_F32
+end
+
+fn ti_build_gdp_step_h3 to void
+  put ti_op_id 0 TI_OP_GDP_STEP_H3
+  put ti_acc_regs 0 24
+  ti_set_reqs 16384 512 32 0 4096
+  n0 = ti_add_node TI_PRIM_PERSISTENT_LOOP 0 3 64 128
+  ti_set_node_meta n0 12 8192 or TI_NF_PERSISTENT TI_NF_GDN_STATE TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_ORDERED_REDUCE 1 3 64 128
+  ti_set_node_meta n1 12 8192 or TI_NF_GDN_STATE TI_NF_CONTRACTION_OFF n0
+  ti_bind_reset
+  ti_bind_add 0 TI_BIND_RW TI_ELEM_F32
+  ti_bind_add 1 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 2 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 3 TI_BIND_RW TI_ELEM_F32
+end
+
+fn ti_build_gdp_out_gate to void
+  put ti_op_id 0 TI_OP_GDP_OUT_GATE
+  put ti_acc_regs 0 16
+  ti_set_reqs 0 256 32 0 4096
+  n0 = ti_add_node TI_PRIM_PERSISTENT_LOOP 0 24 64 1
+  ti_set_node_meta n0 8 0 or TI_NF_PERSISTENT TI_NF_RMSNORM TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_ORDERED_REDUCE 1 24 64 1
+  ti_set_node_meta n1 10 0 or TI_NF_RMSNORM TI_NF_CONTRACTION_OFF n0
+  ti_bind_reset
+  ti_bind_add 0 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 1 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 2 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 3 TI_BIND_RW TI_ELEM_F32
+end
+
+fn ti_build_wide_residual_rms to void
+  put ti_op_id 0 TI_OP_WIDE_RESIDUAL_RMS
+  put ti_acc_regs 0 20
+  ti_set_reqs 0 512 32 0 4096
+  n0 = ti_add_node TI_PRIM_PERSISTENT_LOOP 0 3 3072 1
+  ti_set_node_meta n0 10 0 or TI_NF_PERSISTENT TI_NF_RMSNORM TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_ORDERED_REDUCE 1 1 3072 1
+  ti_set_node_meta n1 10 0 or TI_NF_RMSNORM TI_NF_CONTRACTION_OFF n0
+  ti_bind_reset
+  ti_bind_add 0 TI_BIND_RW TI_ELEM_F32
+  ti_bind_add 1 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 2 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 3 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 4 TI_BIND_RW TI_ELEM_F32
+end
+
+fn ti_build_sparse_mqa_fp8 to void
+  put ti_op_id 0 TI_OP_SPARSE_MQA_FP8
+  put ti_acc_regs 0 24
+  ti_set_reqs 16384 1024 32 0 4096
+  n0 = ti_add_node TI_PRIM_PERSISTENT_LOOP 0 16 256 2048
+  ti_set_node_meta n0 12 8192 or TI_NF_PERSISTENT TI_NF_CAUSAL TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_ORDERED_REDUCE 1 16 256 2048
+  ti_set_node_meta n1 12 8192 or TI_NF_CAUSAL TI_NF_CONTRACTION_OFF n0
+  ti_bind_reset
+  ti_bind_add 0 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 1 TI_BIND_RO TI_ELEM_U32
+  ti_bind_add 2 TI_BIND_RO TI_ELEM_U32
+  ti_bind_add 3 TI_BIND_RW TI_ELEM_F32
+end
+
+fn ti_build_dsa_indexer_fp8 to void
+  put ti_op_id 0 TI_OP_DSA_INDEXER_FP8
+  put ti_acc_regs 0 20
+  ti_set_reqs 8192 512 32 0 4096
+  n0 = ti_add_node TI_PRIM_PERSISTENT_LOOP 0 4 128 2048
+  ti_set_node_meta n0 10 4096 or TI_NF_PERSISTENT TI_NF_CAUSAL TI_NO_DEP
+  n1 = ti_add_node TI_PRIM_ORDERED_REDUCE 1 4 128 2048
+  ti_set_node_meta n1 10 4096 or TI_NF_CAUSAL TI_NF_CONTRACTION_OFF n0
+  ti_bind_reset
+  ti_bind_add 0 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 1 TI_BIND_RO TI_ELEM_U32
+  ti_bind_add 2 TI_BIND_RO TI_ELEM_F32
+  ti_bind_add 3 TI_BIND_RW TI_ELEM_U32
+end
+
+note SPIR-V and native Xe expose only the eight implemented dispatch cases.
+fn tiPortableOp opId ulong to bool
+  ret and ge opId TI_OP_FP8_GEMV le opId TI_OP_RMSNORM_MOE
+end
+
+fn tiBuildRecipe opId ulong swapOrd ulong to bool
+  tiReset
+  if eq opId TI_OP_FP8_GEMV
+    ti_build_fp8_gemv
+    ret true
+  end
+  if eq opId TI_OP_MXFP4_GEMV
+    ti_build_mxfp4_gemv
+    ret true
+  end
+  if eq opId TI_OP_ROPE_F32
+    ti_build_rope_f32
+    ret true
+  end
+  if eq opId TI_OP_SDPA_TILE
+    ti_build_sdpa_tile swapOrd
+    ret true
+  end
+  if eq opId TI_OP_XMX_DPAS_BF16
+    ti_build_xmx_dpas
+    ret true
+  end
+  if eq opId TI_OP_GDN_STEP
+    ti_build_gdn_step
+    ret true
+  end
+  if eq opId TI_OP_MXFP4_MOE_GEMM
+    ti_build_mxfp4_moe swapOrd
+    ret true
+  end
+  if eq opId TI_OP_RMSNORM_MOE
+    ti_build_rmsnorm_moe swapOrd
+    ret true
+  end
+  if eq opId TI_OP_FP8_GEMV_K5120
+    ti_build_sm90_gemv TI_OP_FP8_GEMV_K5120 12 12 8 1280 512 4864 5120
+    ret true
+  end
+  if eq opId TI_OP_FP8_GEMV_K6144
+    ti_build_sm90_gemv TI_OP_FP8_GEMV_K6144 16 16 12 1280 512 4608 6144
+    ret true
+  end
+  if eq opId TI_OP_FP8_GEMV_K17408
+    ti_build_sm90_gemv TI_OP_FP8_GEMV_K17408 16 16 12 1280 512 4736 17408
+    ret true
+  end
+  if eq opId TI_OP_FP8_GATE_UP_SILU
+    ti_build_sm90_gemv TI_OP_FP8_GATE_UP_SILU 20 16 12 1280 1024 5376 5120
+    ret true
+  end
+  if eq opId TI_OP_BF16_GEMV_K5120
+    ti_build_sm90_gemv TI_OP_BF16_GEMV_K5120 20 16 12 1280 512 4224 5120
+    ret true
+  end
+  if eq opId TI_OP_ADDNORM_5120
+    ti_build_sm90_gemv TI_OP_ADDNORM_5120 16 16 12 1280 256 7680 5120
+    ret true
+  end
+  if eq opId TI_OP_ATTN256_PART
+    ti_build_sm90_attn256
+    ret true
+  end
+  if eq opId TI_OP_TSNC_MLP_DECODE
+    ti_build_tsnc_mlp_decode
+    ret true
+  end
+  if eq opId TI_OP_COOP_VEC_MATVEC
+    ti_build_coop_vec_matvec
+    ret true
+  end
+  if eq opId TI_OP_QUANT_INT4_GEMM
+    ti_build_quant_int4_gemm
+    ret true
+  end
+  if eq opId TI_OP_FLASH_ATTN_COOP
+    ti_build_flash_attn_coop
+    ret true
+  end
+  if eq opId TI_OP_TSNC_MLP_TRAIN_STEP
+    ti_build_tsnc_mlp_train_step
+    ret true
+  end
+  if eq opId TI_OP_SU3_SD5_SCORE
+    ti_build_su3_sd5_score
+    ret true
+  end
+  if eq opId TI_OP_OMG_NVFP4_GEMM_FWD
+    ti_build_omg_nvfp4_fwd
+    ret true
+  end
+  if eq opId TI_OP_OMG_NVFP4_GEMM_BWD
+    ti_build_omg_nvfp4_bwd
+    ret true
+  end
+  if eq opId TI_OP_OMG_ADAMW_STEP
+    ti_build_omg_adamw
+    ret true
+  end
+  if eq opId TI_OP_OMG_UNPACK_GEMM
+    ti_build_omg_unpack_gemm
+    ret true
+  end
+  if eq opId TI_OP_BF16_BLOCK_GEMM
+    ti_build_bf16_block_gemm
+    ret true
+  end
+  if eq opId TI_OP_FP8_E4M3_BLOCK_GEMM
+    ti_build_fp8_e4m3_block_gemm
+    ret true
+  end
+  if eq opId TI_OP_FP8_E5M2_BLOCK_GEMM
+    ti_build_fp8_e5m2_block_gemm
+    ret true
+  end
+  if eq opId TI_OP_FP8_MOE_GROUPED_GEMM
+    ti_build_fp8_moe_grouped_gemm
+    ret true
+  end
+  if eq opId TI_OP_FSDP2_FP8_CAST
+    ti_build_fsdp2_fp8_cast
+    ret true
+  end
+  if eq opId TI_OP_GLIMMER_NVFP4_GEMV
+    ti_build_glimmer_nvfp4_gemv
+    ret true
+  end
+  if eq opId TI_OP_GLIMMER_CENTERED_RMSNORM
+    ti_build_glimmer_centered_rmsnorm
+    ret true
+  end
+  if eq opId TI_OP_GLIMMER_GQA16_ATTN
+    ti_build_glimmer_gqa16_attn swapOrd
+    ret true
+  end
+  if eq opId TI_OP_GLIMMER_LOGIT_SOFTCAP
+    ti_build_glimmer_logit_softcap
+    ret true
+  end
+  if eq opId TI_OP_MXFP4_B32_GEMV
+    ti_build_mxfp4_b32_gemv
+    ret true
+  end
+  if eq opId TI_OP_MXFP4_B32_MOE_GEMM
+    ti_build_mxfp4_b32_moe
+    ret true
+  end
+  if eq opId TI_OP_CLAMPED_RELU2
+    ti_build_clamped_relu2
+    ret true
+  end
+  if eq opId TI_OP_ROUTER_SIGMOID_TOP10
+    ti_build_router_sig_top10
+    ret true
+  end
+  if eq opId TI_OP_LATENT_RMSNORM
+    ti_build_latent_rmsnorm
+    ret true
+  end
+  if eq opId TI_OP_GDP_CONV1D
+    ti_build_gdp_conv1d
+    ret true
+  end
+  if eq opId TI_OP_GDP_STEP_H3
+    ti_build_gdp_step_h3
+    ret true
+  end
+  if eq opId TI_OP_GDP_OUT_GATE
+    ti_build_gdp_out_gate
+    ret true
+  end
+  if eq opId TI_OP_WIDE_RESIDUAL_RMS
+    ti_build_wide_residual_rms
+    ret true
+  end
+  if eq opId TI_OP_SPARSE_MQA_FP8
+    ti_build_sparse_mqa_fp8
+    ret true
+  end
+  if eq opId TI_OP_DSA_INDEXER_FP8
+    ti_build_dsa_indexer_fp8
+    ret true
+  end
+  ret false
+end
+
+note Canonical comparator for order-independent Omega X SEMANTIC_ID hashing
+fn ti_node_gt a ulong b ulong to bool
+  if ne tiNGet a TI_F_STAGE tiNGet b TI_F_STAGE
+    ret gt tiNGet a TI_F_STAGE tiNGet b TI_F_STAGE
+  end
+  if ne tiNGet a TI_F_PRIM tiNGet b TI_F_PRIM
+    ret gt tiNGet a TI_F_PRIM tiNGet b TI_F_PRIM
+  end
+  if ne tiNGet a TI_F_M tiNGet b TI_F_M
+    ret gt tiNGet a TI_F_M tiNGet b TI_F_M
+  end
+  if ne tiNGet a TI_F_N tiNGet b TI_F_N
+    ret gt tiNGet a TI_F_N tiNGet b TI_F_N
+  end
+  if ne tiNGet a TI_F_K tiNGet b TI_F_K
+    ret gt tiNGet a TI_F_K tiNGet b TI_F_K
+  end
+  if ne tiNGet a TI_F_FLAGS tiNGet b TI_F_FLAGS
+    ret gt tiNGet a TI_F_FLAGS tiNGet b TI_F_FLAGS
+  end
+  if ne tiNGet a TI_F_REGS tiNGet b TI_F_REGS
+    ret gt tiNGet a TI_F_REGS tiNGet b TI_F_REGS
+  end
+  ret gt tiNGet a TI_F_SMEM tiNGet b TI_F_SMEM
+end
+
+fn ti_sort_nodes to void
+  n = get ti_ncnt 0
+  for i ulong n bound 1048576
+    tiNPut i TI_F_ORD i
+  end
+  for i ulong n bound 1048576
+    if gt i 0
+      j = i
+      while gt j 0 bound 1048576
+        jm = sub j 1
+        ojm = tiNGet jm TI_F_ORD
+        oj = tiNGet j TI_F_ORD
+        if not ti_node_gt ojm oj
+          break
+        end
+        tiNPut jm TI_F_ORD oj
+        tiNPut j TI_F_ORD ojm
+        j = jm
+      end
+    end
+  end
+end
+
+fn ti_ser_u8 v ulong to void
+  p = get ti_ser_pos 0
+  shEnsure add p 1
+  put sh_dat p uchar and v 255
+  put ti_ser_pos 0 add p 1
+end
+
+fn ti_ser_u64 v ulong to void
+  for i ulong 8 bound 8
+    ti_ser_u8 shr v mul i 8
+  end
+end
+
+fn tiComputeSemanticId to void
+  ti_sort_nodes
+  n = get ti_ncnt 0
+  shEnsure add 256 mul n 64
+  put ti_ser_pos 0 0
+  for i ulong len ti_s_oxir bound 8
+    ti_ser_u8 ulong get ti_s_oxir i
+  end
+  ti_ser_u8 1
+  ti_ser_u64 get ti_op_id 0
+  ti_ser_u64 get ti_acc_regs 0
+  ti_ser_u64 get ti_req_smem 0
+  ti_ser_u64 get ti_req_l2_kb 0
+  ti_ser_u64 get ti_req_subg 0
+  ti_ser_u64 get ti_req_mma 0
+  ti_ser_u64 get ti_req_feat 0
+  ti_ser_u64 get ti_obs_mask 0
+  ti_ser_u64 n
+  for k ulong n bound 1048576
+    id = tiNGet k TI_F_ORD
+    ti_ser_u64 tiNGet id TI_F_STAGE
+    ti_ser_u64 tiNGet id TI_F_PRIM
+    ti_ser_u64 tiNGet id TI_F_M
+    ti_ser_u64 tiNGet id TI_F_N
+    ti_ser_u64 tiNGet id TI_F_K
+    ti_ser_u64 tiNGet id TI_F_REGS
+    ti_ser_u64 tiNGet id TI_F_SMEM
+    ti_ser_u64 tiNGet id TI_F_FLAGS
+  end
+  sh_all get ti_ser_pos 0
+  for j ulong 32 bound 32
+    put ti_sem_id j get sh_dig j
+  end
+end
+
+fn tiSemIdEq a view uchar * to bool
+  if lt len a 32
+    ret false
+  end
+  for i ulong 32 bound 32
+    if ne get ti_sem_id i get a i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn tiSemIdLe64 off ulong to ulong
+  v = ulong 0
+  for i ulong 8 bound 8
+    v = or v shl ulong get ti_sem_id add off i mul i 8
+  end
+  ret v
+end
+
+fn tiWriteSemIdHex fd int to void
+  for i ulong 32 bound 32
+    b = uint get ti_sem_id i
+    put ct_numbuf 0 sh_hexd and shr b 4 15
+    put ct_numbuf 1 sh_hexd and b 15
+    k = write fd ct_numbuf 0 2
+  end
+end
+
+note Concrete SSA live-interval lowering into seed/ng/target/regalloc.om (when within RA_MAX_VALS=256)
+note Unbounded stage-bundle peak/coloring runs inside gpu/tile/budget.om for arbitrarily large DAGs and register files.
+fn tiLowerIntervals to ulong
+  raReset
+  acc = get ti_acc_regs 0
+  for a ulong acc bound 256
+    z = raAddInterval 0 70 RA_SPILL
+  end
+  n = get ti_ncnt 0
+  for i ulong n bound 1048576
+    st = tiNGet i TI_F_STAGE
+    nr = tiNGet i TI_F_REGS
+    s0 = mul st 10
+    e0 = add s0 14
+    for r ulong nr bound 1024
+      z = raAddInterval s0 e0 RA_SPILL
+    end
+  end
+  ex = get ti_extra_regs 0
+  for x ulong ex bound 1024
+    z = raAddInterval 10 24 RA_SPILL
+  end
+  ret raComputePeakLive
+end

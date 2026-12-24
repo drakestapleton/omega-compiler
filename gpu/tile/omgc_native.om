@@ -1,0 +1,143 @@
+note SPDX-License-Identifier: MIT
+note Copyright (c) 2026 Drake Stapleton <drake@aienos.com>
+note OMGS01 PROGRAM containing exactly one raw OM-2 source section.
+global og_source ulong 1
+text og_rv_hdr "target rv64\nom2\n"
+
+fn og_prefix start ulong n ulong header view uchar * to bool
+  if le n len header
+    ret false
+  end
+  for i ulong len header bound 64
+    if ne get omgs_buf add start i get header i
+      ret false
+    end
+  end
+  ret true
+end
+
+fn og_source_target start ulong n ulong to ulong
+  if or og_prefix start n ob_linux og_prefix start n ob_linux_host
+    ret UC_TGT_A64LINUX
+  end
+  if or og_prefix start n ob_darwin og_prefix start n ob_darwin_host
+    ret UC_TGT_A64MACOS
+  end
+  if or og_prefix start n ob_x86 og_prefix start n ob_x86_host
+    ret UC_TGT_X86LINUX
+  end
+  if og_prefix start n og_rv_hdr
+    if le sub n len og_rv_hdr 1048576
+      ret UC_TGT_RV64
+    end
+  end
+  ret UC_TGT_NONE
+end
+
+fn og_pack_program to ulong
+  og_size = get omgs_len 0
+  if or eq og_size 0 gt og_size 0xffffffff
+    ret OMGS_TAMPER_RC
+  end
+  if eq og_source_target 0 og_size UC_TGT_NONE
+    ret OMGS_TAMPER_RC
+  end
+  omgsReset OMGS_KIND_PROGRAM
+  omgs_add_sec_from_buf OMGS_SEC_OM2_SOURCE OMGS_CODEC_RAW 0 og_size
+  og_total = omgsFinalize
+  if ne og_total add og_size add OMGS_HDR_LEN OMGS_SEC_ENTRY_LEN
+    ret OMGS_TAMPER_RC
+  end
+  ret TB_OK
+end
+
+note A single source authority for both CLI names and every execution target.
+fn og_program_target to ulong
+  if ne omgsFindSection OMGS_SEC_OM2_SOURCE OMGS_CODEC_RAW 0
+    ret UC_TGT_NONE
+  end
+  if or ne omgs_get_u32_buf 12 OMGS_KIND_PROGRAM ne omgs_get_u32_buf 16 1
+    ret UC_TGT_NONE
+  end
+  if or ne get omgs_found_off 0 add OMGS_HDR_LEN OMGS_SEC_ENTRY_LEN ne get omgs_found_len 0 omgs_get_u32_buf 20
+    ret UC_TGT_NONE
+  end
+  ret og_source_target get omgs_found_off 0 get omgs_found_len 0
+end
+
+note All three RV64 environments lower the same integrity-checked source.
+fn og_rv_source to void
+  start = add get omgs_found_off 0 len og_rv_hdr
+  n = sub get omgs_found_len 0 len og_rv_hdr
+  omgs_ensure_hex_in n
+  for i ulong n bound 1048576
+    put omgs_hex_in i get omgs_buf add start i
+  end
+  put omgs_hex_in_len 0 n
+end
+
+fn og_native to ulong
+  arch = og_program_target
+  if eq arch UC_TGT_NONE
+    ret OMGS_TAMPER_RC
+  end
+  if and ne get uc_st 0 UC_TGT_NONE ne get uc_st 0 arch
+    ret OMGS_TAMPER_RC
+  end
+  if eq arch UC_TGT_RV64
+    put ogv_state 0 1
+    og_rv_source
+    ogv_prepare
+  end
+  if ne get uc_st 3 0
+    if ne ud_redir_out 0
+      ret 2
+    end
+  end
+  put og_source 0 1
+  exit rz_omc_main
+end
+
+note The verified source supplies input region 0 in place of stdin.
+note Follow the Rung-5 reader's diagnostics and zero lookahead contract.
+fn og_rdin to void
+  ob_start = get omgs_found_off 0
+  ob_size = get omgs_found_len 0
+  ob_pos = ulong 0
+  while lt ob_pos ob_size bound 65536
+    ob_n = sub ob_size ob_pos
+    if gt ob_n 65536
+      ob_n = ulong 65536
+    end
+    for ob_i ulong ob_n bound 65536
+      put a_wb ob_i get omgs_buf add ob_start add ob_pos ob_i
+    end
+    if or ne get d2mode 0 0 ne get rcmode 0 0
+      d2feed ob_n
+    end
+    put inlen 0 add ob_pos ob_n
+    a_need 0 add ob_pos ob_n
+    a_pack ob_pos ob_n
+    ob_pos = add ob_pos ob_n
+  end
+  if or ne get d2mode 0 0 ne get rcmode 0 0
+    d2finish
+    put d2full 0 1
+  end
+  ob_words = add shr ob_size 3 9
+  a_need 0 shl ob_words 3
+  put a_rw 0 ob_words
+  put a_top 0 ob_words
+  put a_hw 0 ob_words
+  put a_gc 0 shl ob_words 3
+  if eq get ogv_state 0 0
+    ob_require_source
+  end
+end
+
+fn og_out ob_fd ulong ob_region ulong ob_start ulong ob_end ulong to ulong
+  if and eq ob_fd 1 ne get ogv_state 0 0
+    ogv_emit ob_region ob_start ob_end
+  end
+  ret ob_host_out ob_fd ob_region ob_start ob_end
+end
