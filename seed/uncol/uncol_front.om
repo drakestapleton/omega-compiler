@@ -270,6 +270,8 @@ note  0=err_code, 1=err_line, 2=out_kind, 3=lang_id, 4=fn_count, 5=kname_len
 note  6=cur_fn_ret, 7=cur_fn_is_main, 8=spec_loaded, 9=in_cuda_kern
 note 10=tok_cnt, 11=tok_cur, 12=node_cnt, 13=arg_cnt, 14=var_cnt, 15=fnt_cnt
 global uf_st ulong 16
+global uf_lean_int_result ulong 1
+text uf_lean_int_name "Int"
 
 note Active language descriptor parsed from TSV
 note uf_ls_flags: 0=block_style, 1=cmt_style, 2=type_style, 3=cuda_mode, 4=lean_mode,
@@ -3171,12 +3173,60 @@ fn uf_build_val_logic u_op ulong u_lhs ulong u_rhs ulong u_lt ulong u_rt ulong t
   ret u_nd
 end
 
+note Lean Int uses Euclidean division, including a defined result for zero.
+note uf_node_const_step limits literal magnitudes to 10^9, so signed division,
+note adjustment and the compact integer node are all representable.
+fn uf_lean_int_divmod u_op ulong u_x long u_y long to ulong
+  u_q = long 0
+  u_r = u_x
+  if ne u_y 0
+    u_q = div u_x u_y
+    u_r = rem u_x u_y
+    if lt u_r 0
+      if lt u_y 0
+        u_q = add u_q 1
+        u_r = sub u_r u_y
+      else
+        u_q = sub u_q 1
+        u_r = add u_r u_y
+      end
+    end
+  end
+  if eq u_op UF_OP_DIV
+    ret uf_mk_iconst u_q UF_T_LONG
+  end
+  ret uf_mk_iconst u_r UF_T_LONG
+end
+
 fn uf_build_binop u_op ulong u_lhs ulong u_rhs ulong to ulong
   u_lt = uf_node_ty u_lhs
   u_rt = uf_node_ty u_rhs
   if or eq u_lt UF_T_VOID or eq u_rt UF_T_VOID or eq u_lt UF_T_RANGE eq u_rt UF_T_RANGE
     uf_fail_cur UF_ERR_UNSUP
     ret 0
+  end
+  if and eq get uf_ls_flags 4 1 or eq u_op UF_OP_DIV eq u_op UF_OP_REM
+    u_x = uf_node_const_step u_lhs
+    u_y = uf_node_const_step u_rhs
+    if and ne u_x UF_STEP_UNSUP ne u_y UF_STEP_UNSUP
+      if eq get uf_lean_int_result 0 1
+        ret uf_lean_int_divmod u_op u_x u_y
+      end
+    end
+    note Keep unsigned machine operations (including gcd). Never substitute
+    note truncating signed arithmetic for an unresolved Int expression.
+    u_unsigned_l = or eq u_lt UF_T_ULONG eq u_lt UF_T_UINT
+    u_unsigned_r = or eq u_rt UF_T_ULONG eq u_rt UF_T_UINT
+    if and ne u_x UF_STEP_UNSUP ge u_x 0
+      u_unsigned_l = true
+    end
+    if and ne u_y UF_STEP_UNSUP gt u_y 0
+      u_unsigned_r = true
+    end
+    if or eq u_y 0 not and u_unsigned_l u_unsigned_r
+      uf_fail_cur UF_ERR_UNSUP
+      ret 0
+    end
   end
   u_fc = uf_fold_const_binop u_op u_lhs u_rhs
   if ne u_fc 4294967295
@@ -8852,8 +8902,31 @@ fn uf_parse_lean_do_body to void
   uf_os uf_s_end
 end
 
+note Only propagate a declared Int result into a simple arithmetic body.
+note Calls, annotations and local declarations can introduce other types.
+fn uf_lean_scalar_body u_p ulong to bool
+  while lt u_p get uf_st 10 bound 1048576
+    u_k = uf_tk u_p
+    if or eq u_k UF_TK_NL eq u_k UF_TK_EOF
+      ret true
+    end
+    u_group = or eq u_k UF_TK_LPAREN eq u_k UF_TK_RPAREN
+    u_arith = and ge u_k UF_TK_PLUS le u_k UF_TK_PERCENT
+    if not or u_group or u_arith eq u_k UF_TK_NUM
+      ret false
+    end
+    u_p = add u_p 1
+  end
+  ret true
+end
+
 fn uf_parse_lean_def_body to void
   uf_skip_nl
+  if eq get uf_lean_int_result 0 1
+    if not uf_lean_scalar_body get uf_st 11
+      put uf_lean_int_result 0 0
+    end
+  end
   u_cur = get uf_st 11
   if uf_tok_eq u_cur uf_kw_id
     if eq uf_peek_at 1 UF_TK_DOT
@@ -12074,12 +12147,16 @@ fn uf_parse_one_fn to void
   uf_os uf_s_fn
   uf_otok u_fname
   if u_is_lean
+    put uf_lean_int_result 0 0
     u_pc = uf_parse_lean_params
     if not uf_ok
       ret
     end
     if eq uf_peek UF_TK_COLON
       uf_drop
+      if uf_tok_eq get uf_st 11 uf_lean_int_name
+        put uf_lean_int_result 0 1
+      end
       u_rty = uf_parse_type_span
       if eq u_rty UF_T_UNKNOWN
         uf_fail_cur UF_ERR_SYNTAX
@@ -12255,6 +12332,7 @@ fn uf_parse_top to void
 end
 
 fn uf_reset_run to void
+  put uf_lean_int_result 0 0
   put uf_olen 0 0
   put uf_st 0 0
   put uf_st 1 0
