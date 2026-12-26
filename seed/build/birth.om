@@ -1138,7 +1138,13 @@ r = write 1 b_uh3 0 64
 cb_out cb_nl
 end
 
+text b_unproved "birth: E_SEMANTICS_UNPROVEN: bootstrap translations lack checked proofs\n"
 fn main to int
+cb_err b_unproved
+ret 78
+end
+
+fn b_unchecked_birth to int
 put b_verify 0 0
 cb_pa_set b_defscr
 ac = argcnt
