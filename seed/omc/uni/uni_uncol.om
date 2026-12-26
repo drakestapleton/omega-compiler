@@ -9,6 +9,7 @@ note --emit-om2, --emit-ir, --emit-evp, --sem-id, faithful CUDA __global__ SM121
 note all 17 targets, and --cubin inside one standalone omc.
 
 global uu_poff ulong 16
+note ud_st[7] defers native --out until the first successful core output.
 global uu_st ulong 4
 
 text uu_e_spec "omc: failed to read --lang-spec file\n"
@@ -516,6 +517,9 @@ fn uu_dispatch_om2 u_tgt ulong to int
   if ne get uc_st 19 0
     ret ut_run_src_target UC_CAP_SEM_ID 0
   end
+  if eq u_tgt UC_TGT_RV64
+    put ud_st 7 get uc_st 3
+  end
   if or uc_is_m4_target u_tgt eq u_tgt UC_TGT_SPIRV
     ret ut_run_src_target u_tgt 0
   end
@@ -531,9 +535,7 @@ fn uu_dispatch_om2 u_tgt ulong to int
   ud_out_push_in 0 get ud_st 0
   put ud_st 2 0
   put ud_st 3 1
-  if ne ud_redir_out 0
-    ret 2
-  end
+  put ud_st 7 get uc_st 3
   ret rz_omc_main
 end
 

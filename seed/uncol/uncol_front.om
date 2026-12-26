@@ -271,6 +271,8 @@ note  0=err_code, 1=err_line, 2=out_kind, 3=lang_id, 4=fn_count, 5=kname_len
 note  6=cur_fn_ret, 7=cur_fn_is_main, 8=spec_loaded, 9=in_cuda_kern
 note 10=tok_cnt, 11=tok_cur, 12=node_cnt, 13=arg_cnt, 14=var_cnt, 15=fnt_cnt
 global uf_st ulong 16
+global uf_lean_int_result ulong 1
+text uf_lean_int_name "Int"
 
 note Active language descriptor parsed from TSV
 note uf_ls_flags: 0=block_style, 1=cmt_style, 2=type_style, 3=cuda_mode, 4=lean_mode,
@@ -1101,6 +1103,9 @@ fn uf_write_u u_fd int u_v ulong to void
   end
 end
 
+const UF_ERR_RFL ulong 24
+text uf_e_rfl "rfl equality false or outside supported Nat reduction\n"
+
 fn uf_write_err u_fd int to void
   u_w = write u_fd uf_e_pfx 0 len uf_e_pfx
   uf_write_u u_fd get uf_st 1
@@ -1108,6 +1113,10 @@ fn uf_write_err u_fd int to void
   u_code = get uf_st 0
   uf_write_u u_fd u_code
   u_w = write u_fd uf_e_col 0 len uf_e_col
+  if eq u_code UF_ERR_RFL
+    u_w = write u_fd uf_e_rfl 0 len uf_e_rfl
+    ret
+  end
   u_c = ulong 0
   u_s = ulong 0
   u_i = ulong 0
@@ -3177,12 +3186,60 @@ fn uf_build_val_logic u_op ulong u_lhs ulong u_rhs ulong u_lt ulong u_rt ulong t
   ret u_nd
 end
 
+note Lean Int uses Euclidean division, including a defined result for zero.
+note uf_node_const_step limits literal magnitudes to 10^9, so signed division,
+note adjustment and the compact integer node are all representable.
+fn uf_lean_int_divmod u_op ulong u_x long u_y long to ulong
+  u_q = long 0
+  u_r = u_x
+  if ne u_y 0
+    u_q = div u_x u_y
+    u_r = rem u_x u_y
+    if lt u_r 0
+      if lt u_y 0
+        u_q = add u_q 1
+        u_r = sub u_r u_y
+      else
+        u_q = sub u_q 1
+        u_r = add u_r u_y
+      end
+    end
+  end
+  if eq u_op UF_OP_DIV
+    ret uf_mk_iconst u_q UF_T_LONG
+  end
+  ret uf_mk_iconst u_r UF_T_LONG
+end
+
 fn uf_build_binop u_op ulong u_lhs ulong u_rhs ulong to ulong
   u_lt = uf_node_ty u_lhs
   u_rt = uf_node_ty u_rhs
   if or eq u_lt UF_T_VOID or eq u_rt UF_T_VOID or eq u_lt UF_T_RANGE eq u_rt UF_T_RANGE
     uf_fail_cur UF_ERR_UNSUP
     ret 0
+  end
+  if and eq get uf_ls_flags 4 1 or eq u_op UF_OP_DIV eq u_op UF_OP_REM
+    u_x = uf_node_const_step u_lhs
+    u_y = uf_node_const_step u_rhs
+    if and ne u_x UF_STEP_UNSUP ne u_y UF_STEP_UNSUP
+      if eq get uf_lean_int_result 0 1
+        ret uf_lean_int_divmod u_op u_x u_y
+      end
+    end
+    note Keep unsigned machine operations (including gcd). Never substitute
+    note truncating signed arithmetic for an unresolved Int expression.
+    u_unsigned_l = or eq u_lt UF_T_ULONG eq u_lt UF_T_UINT
+    u_unsigned_r = or eq u_rt UF_T_ULONG eq u_rt UF_T_UINT
+    if and ne u_x UF_STEP_UNSUP ge u_x 0
+      u_unsigned_l = true
+    end
+    if and ne u_y UF_STEP_UNSUP gt u_y 0
+      u_unsigned_r = true
+    end
+    if or eq u_y 0 not and u_unsigned_l u_unsigned_r
+      uf_fail_cur UF_ERR_UNSUP
+      ret 0
+    end
   end
   u_fc = uf_fold_const_binop u_op u_lhs u_rhs
   if ne u_fc 4294967295
@@ -3587,7 +3644,12 @@ fn uf_e_handle_ident to ulong
   end
   if eq get uf_ls_flags 7 1
     if uf_tok_ls_eq u_id UF_LS_NOT_OP
-      uf_e_push_op UF_OP_LNOT 0 11 0
+      note In Python comparisons (4) bind above not, and (2) below it.
+      u_not_prec = ulong 11
+      if eq get uf_st 3 UF_LANG_PYTHON
+        u_not_prec = 3
+      end
+      uf_e_push_op UF_OP_LNOT 0 u_not_prec 0
       ret 2
     end
   end
@@ -3952,8 +4014,22 @@ fn uf_e_op_step to ulong
   if eq u_op 0
     ret 3
   end
-  uf_drop
   u_pr = uf_bin_prec u_op
+  if and eq get uf_st 3 UF_LANG_PYTHON and ge u_op UF_OP_EQ le u_op UF_OP_GE
+    note Keep the preceding comparison visible after reducing tighter operators.
+    note A parenthesis marker separates explicit nesting from a comparison chain.
+    uf_e_reduce_prec add u_pr 1
+    u_depth = get uf_eosp 0
+    if gt u_depth 0
+      u_prev = ulong get uf_eop_k sub u_depth 1
+      if and ge u_prev UF_OP_EQ le u_prev UF_OP_GE
+        note Chains require single evaluation and conditional evaluation of later operands.
+        uf_fail_cur UF_ERR_UNSUP
+        ret 0
+      end
+    end
+  end
+  uf_drop
   uf_e_reduce_prec u_pr
   uf_e_push_op u_op 0 u_pr 0
   ret 2
@@ -8858,8 +8934,31 @@ fn uf_parse_lean_do_body to void
   uf_os uf_s_end
 end
 
+note Only propagate a declared Int result into a simple arithmetic body.
+note Calls, annotations and local declarations can introduce other types.
+fn uf_lean_scalar_body u_p ulong to bool
+  while lt u_p get uf_st 10 bound 1048576
+    u_k = uf_tk u_p
+    if or eq u_k UF_TK_NL eq u_k UF_TK_EOF
+      ret true
+    end
+    u_group = or eq u_k UF_TK_LPAREN eq u_k UF_TK_RPAREN
+    u_arith = and ge u_k UF_TK_PLUS le u_k UF_TK_PERCENT
+    if not or u_group or u_arith eq u_k UF_TK_NUM
+      ret false
+    end
+    u_p = add u_p 1
+  end
+  ret true
+end
+
 fn uf_parse_lean_def_body to void
   uf_skip_nl
+  if eq get uf_lean_int_result 0 1
+    if not uf_lean_scalar_body get uf_st 11
+      put uf_lean_int_result 0 0
+    end
+  end
   u_cur = get uf_st 11
   if uf_tok_eq u_cur uf_kw_id
     if eq uf_peek_at 1 UF_TK_DOT
@@ -11948,6 +12047,61 @@ fn uf_emit_lean_thm_evp u_tname ulong u_lhs ulong u_rhs ulong u_is_rfl bool to v
   put uf_st 4 add get uf_st 4 1
 end
 
+note Conservative precheck for the Nat fragment printed by uf_emit_evp_expr.
+note 0..255 are numerals, 256..271 are the 16 bound variables. Never compare
+note two unrecognized terms as equal. Independent kernel replay remains required.
+const UF_RFL_UNKNOWN ulong 272
+
+fn uf_rfl_norm u_id ulong u_depth ulong to ulong
+  if or ge u_depth 64 ge u_id get uf_st 12
+    ret UF_RFL_UNKNOWN
+  end
+  u_kind = ulong get uf_nkind u_id
+  u_a = ulong get uf_na u_id
+  if eq u_kind UF_N_NUM
+    ret uf_parse_u64_tok u_a
+  end
+  if eq u_kind UF_N_IDENT
+    u_index = ulong 0
+    while lt u_index get uf_lp_cnt 0 bound 16
+      if uf_tok_same u_a ulong get uf_lp_tok u_index
+        ret add 256 u_index
+      end
+      u_index = add u_index 1
+    end
+    ret UF_RFL_UNKNOWN
+  end
+  if ne u_kind UF_N_BINOP
+    ret UF_RFL_UNKNOWN
+  end
+  if and ne u_a UF_OP_ADD ne u_a UF_OP_MUL
+    ret UF_RFL_UNKNOWN
+  end
+  u_left = uf_rfl_norm ulong get uf_nb u_id add u_depth 1
+  u_right = uf_rfl_norm ulong get uf_nc u_id add u_depth 1
+  if or eq u_left UF_RFL_UNKNOWN eq u_right UF_RFL_UNKNOWN
+    ret UF_RFL_UNKNOWN
+  end
+  note Both definitions recurse on the right argument.
+  if eq u_right 0
+    if eq u_a UF_OP_ADD
+      ret u_left
+    end
+    ret 0
+  end
+  if or gt u_left 255 gt u_right 255
+    ret UF_RFL_UNKNOWN
+  end
+  u_value = add u_left u_right
+  if eq u_a UF_OP_MUL
+    u_value = mul u_left u_right
+  end
+  if gt u_value 255
+    ret UF_RFL_UNKNOWN
+  end
+  ret u_value
+end
+
 fn uf_parse_one_lean_thm to void
   uf_drop
   if ne uf_peek UF_TK_IDENT
@@ -11998,6 +12152,17 @@ fn uf_parse_one_lean_thm to void
   if not or u_is_rfl u_is_alg
     uf_fail UF_ERR_UNSUP ulong get uf_tline u_tac
     ret
+  end
+  if u_is_rfl
+    u_left = uf_rfl_norm u_lhs 0
+    u_right = uf_rfl_norm u_rhs 0
+    if not uf_ok
+      ret
+    end
+    if or eq u_left UF_RFL_UNKNOWN ne u_left u_right
+      uf_fail UF_ERR_RFL ulong get uf_tline u_tac
+      ret
+    end
   end
   uf_emit_lean_thm_evp u_tname u_lhs u_rhs u_is_rfl
 end
@@ -12080,12 +12245,16 @@ fn uf_parse_one_fn to void
   uf_os uf_s_fn
   uf_otok u_fname
   if u_is_lean
+    put uf_lean_int_result 0 0
     u_pc = uf_parse_lean_params
     if not uf_ok
       ret
     end
     if eq uf_peek UF_TK_COLON
       uf_drop
+      if uf_tok_eq get uf_st 11 uf_lean_int_name
+        put uf_lean_int_result 0 1
+      end
       u_rty = uf_parse_type_span
       if eq u_rty UF_T_UNKNOWN
         uf_fail_cur UF_ERR_SYNTAX
@@ -12261,6 +12430,7 @@ fn uf_parse_top to void
 end
 
 fn uf_reset_run to void
+  put uf_lean_int_result 0 0
   put uf_olen 0 0
   put uf_st 0 0
   put uf_st 1 0
