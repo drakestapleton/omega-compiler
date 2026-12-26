@@ -34721,7 +34721,15 @@ end
 
 note main: read all of stdin into the arena (a read error is 1, no room is 14), find the mode, then one
 note statement per line from output byte 180 (om4 START .. STMT)
+note The legacy entry can also be compiled directly, outside the unified dispatcher.
+note Never enter the emitting core without an independently checked translation.
+text no_semantics "omc: E_SEMANTICS_UNPROVEN: standalone core cannot prove translation\n"
 fn main to int
+w = write 2 no_semantics 0 len no_semantics
+ret 78
+end
+
+fn unchecked_core to int
 note the input becomes region 0 of the arena (a_rdin), then every other region gets its first room
 d2env
 put a_nr 0 1
