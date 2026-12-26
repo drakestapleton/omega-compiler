@@ -2623,6 +2623,7 @@ fn om_cmd_selftest to int
   ret 0
 end
 
+text emit_no_proof "E_SEMANTICS_UNPROVEN: cannot publish unchecked machine code\n"
 fn main to int
   tdInitAll
   isInitRules
@@ -2636,11 +2637,10 @@ fn main to int
   if eq cmd 1
     ret om_cmd_verify
   end
-  if eq cmd 2
-    ret om_cmd_morph
-  end
   if eq cmd 3
     ret om_cmd_inspect
   end
-  ret om_cmd_selftest
+  note Both morph and selftest can publish unchecked target artifacts.
+  om_wrt 2 emit_no_proof
+  ret 78
 end
