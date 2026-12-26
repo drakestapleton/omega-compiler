@@ -80,6 +80,7 @@ const UF_ERR_NUM ulong 8
 const UF_ERR_EMPTY ulong 9
 const UF_ERR_SPEC ulong 10
 const UF_ERR_LANG ulong 11
+const UF_ERR_LEAN_POWER ulong 12
 
 note Safe dynamic growth ceilings
 const UF_MAX_SRC ulong 16777216
@@ -385,7 +386,7 @@ text uf_e_pfx "uncol: line "
 text uf_e_sep ": error "
 text uf_e_col ": "
 text uf_e_nl "\n"
-text uf_e_msgs "ok|capacity exceeded|lexical error|unclosed delimiter or comment|syntax error|unsupported construct|invalid indentation|nesting depth exceeded|malformed numeric literal|empty input or zero declarations|invalid lang-spec TSV|unknown language id|"
+text uf_e_msgs "ok|capacity exceeded|lexical error|unclosed delimiter or comment|syntax error|unsupported construct|invalid indentation|nesting depth exceeded|malformed numeric literal|empty input or zero declarations|invalid lang-spec TSV|unknown language id|Lean exponentiation (^) unsupported; use ^^^ only for bitwise XOR|"
 
 text uf_s_om2 "om2\n"
 text uf_s_fn "fn "
@@ -2043,6 +2044,11 @@ fn uf_lex_op3 u_p ulong u_ln ulong to ulong
     if and eq u_c2 94 eq u_c3 94
       uf_push_tok UF_TK_CARET u_p 3 u_ln
       ret add u_p 3
+    end
+    note Lean ^ is power. Reject before token identity is lost, including theorem input.
+    if eq get uf_ls_flags 4 1
+      uf_fail UF_ERR_LEAN_POWER u_ln
+      ret add u_p 1
     end
     if eq u_c2 61
       uf_push_tok UF_TK_CARETEQ u_p 2 u_ln
