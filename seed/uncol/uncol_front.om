@@ -3581,7 +3581,12 @@ fn uf_e_handle_ident to ulong
   end
   if eq get uf_ls_flags 7 1
     if uf_tok_ls_eq u_id UF_LS_NOT_OP
-      uf_e_push_op UF_OP_LNOT 0 11 0
+      note In Python comparisons (4) bind above not, and (2) below it.
+      u_not_prec = ulong 11
+      if eq get uf_st 3 UF_LANG_PYTHON
+        u_not_prec = 3
+      end
+      uf_e_push_op UF_OP_LNOT 0 u_not_prec 0
       ret 2
     end
   end
@@ -3946,8 +3951,22 @@ fn uf_e_op_step to ulong
   if eq u_op 0
     ret 3
   end
-  uf_drop
   u_pr = uf_bin_prec u_op
+  if and eq get uf_st 3 UF_LANG_PYTHON and ge u_op UF_OP_EQ le u_op UF_OP_GE
+    note Keep the preceding comparison visible after reducing tighter operators.
+    note A parenthesis marker separates explicit nesting from a comparison chain.
+    uf_e_reduce_prec add u_pr 1
+    u_depth = get uf_eosp 0
+    if gt u_depth 0
+      u_prev = ulong get uf_eop_k sub u_depth 1
+      if and ge u_prev UF_OP_EQ le u_prev UF_OP_GE
+        note Chains require single evaluation and conditional evaluation of later operands.
+        uf_fail_cur UF_ERR_UNSUP
+        ret 0
+      end
+    end
+  end
+  uf_drop
   uf_e_reduce_prec u_pr
   uf_e_push_op u_op 0 u_pr 0
   ret 2
