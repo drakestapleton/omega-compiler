@@ -60,6 +60,14 @@ fn a_rdin to void
 end
 
 fn a_out u_fd ulong u_r ulong u_p ulong u_e ulong to ulong
+  note Do not open or truncate an UNCOL destination while the core can
+  note still reject the program. Diagnostics on fd 2 never consume this flag.
+  if and eq u_fd 1 ne get ud_st 7 0
+    put ud_st 7 0
+    if ne ud_redir_out 0
+      exit 2
+    end
+  end
   if or ne get og_source 0 0 ne get ogv_state 0 0
     ret og_out u_fd u_r u_p u_e
   end

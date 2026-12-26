@@ -1,5 +1,7 @@
 # omega-compiler
 
+> **Release hold** — Source-to-machine-code preservation is required. No backend currently supplies this evidence. Bootstrap, cross-build, standalone diffusion builds and release qualification are suspended with `E_SEMANTICS_UNPROVEN` (78). The commands and capabilities below describe the historical 2.0.0 release. Existing binaries remain unverified. See [the acceptance requirements](docs/semantic-acceptance.md).
+
 > **The compiler is the intelligence and it always has been.**
 
 ## Omega 2.0: The Realized UNCOL

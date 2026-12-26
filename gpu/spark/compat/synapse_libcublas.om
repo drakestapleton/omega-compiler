@@ -130,7 +130,13 @@ fn register_cublas_syms to void
   reg_sym b_57 get fn_addr 66 24
 end
 
+text emit_no_proof "E_SEMANTICS_UNPROVEN: cannot publish unchecked machine code\n"
 fn main to int
+w_hold = write 2 emit_no_proof 0 len emit_no_proof
+ret 78
+end
+
+fn unchecked_emit to int
   put img OFF_DYNSTR uchar 0
   put str_cur 0 1
   soname_off = add_dstr s_soname

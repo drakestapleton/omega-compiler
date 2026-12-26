@@ -549,8 +549,10 @@ fn ut_run_src_target u_tgt ulong u_he ulong to int
       put omgs_hex_in_len 0 u_len
       put ogv_state 0 1
       ogv_prepare
-      if ne ud_redir_out 0
-        ret 2
+      if eq get ud_st 7 0
+        if ne ud_redir_out 0
+          ret 2
+        end
       end
       ret rz_omc_main
     end

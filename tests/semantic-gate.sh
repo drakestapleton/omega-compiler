@@ -22,13 +22,15 @@ deny() {
     count=$((count + 1))
 }
 deny
-for mode in auto om1 om2 omi om-mod oir oxir tile om3 om4 lang-strand mlir c python rust go zig js cuda lean; do
-    deny --mode "$mode" --out "$dir/keep"
+for mode in auto om1 om2 omi om-mod oir oxir tile om3 om4 lang-strand mlir c python rust go zig js cuda lean custom; do
+    set -- --mode "$mode"
+    if [ "$mode" = custom ]; then set -- "$@" --lang-spec examples/uncol/lua.lang.tsv; fi
+    deny "$@" --out "$dir/keep"
+    for target in a64linux a64macos a64efi x86linux x86efi wasm stablehlo nki rv64 sm121 sm90 intel-xe spirv wgsl gfx942 tile-a64 sm103; do
+        deny "$@" --target "$target" --out "$dir/keep"
+    done
 done
-for target in a64linux a64macos a64efi x86linux x86efi wasm stablehlo nki rv64 sm121 sm103 sm90 intel-xe spirv wgsl gfx942 tile-a64; do
-    deny --target "$target" --out "$dir/new"
-done
-deny --mode custom --lang-spec examples/uncol/lua.lang.tsv
+deny --target x86linux --out "$dir/new"
 deny --build-app diffusion-parity --out "$dir/new"
 deny --mode cuda --target sm121 --cubin
 deny --target sm103 --op add

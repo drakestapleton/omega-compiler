@@ -3595,8 +3595,14 @@ trap 6
 end
 ret t
 end
+text emit_no_proof "E_SEMANTICS_UNPROVEN: cannot publish unchecked machine code\n"
 fn main to int
 m = rmode
+note Both C and freestanding payloads embed raw code. Declaration modes do not.
+if or eq m 1 eq m 10
+w_hold = write 2 emit_no_proof 0 len emit_no_proof
+ret 78
+end
 t = slurp
 put st 0 t
 put st 1 0

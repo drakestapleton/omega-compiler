@@ -5,6 +5,11 @@
 # if needed, and cross-compile the other two standalone host binaries.
 set -eu
 
+# No trusted source-to-artifact validator exists yet. Stop before using any
+# installed compiler, opening outputs or invoking an earlier bootstrap rung.
+echo 'E_SEMANTICS_UNPROVEN: build and release require checked translation proofs' >&2
+exit 78
+
 HOST="$(uname -s)-$(uname -m)"
 R=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 cd "$R"

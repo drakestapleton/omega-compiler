@@ -6,6 +6,11 @@
 # + Blackwell GB10 (SM121) parity suite using only omc and MIT omega-compiler units.
 set -eu
 
+# No trusted source-to-artifact validator exists yet. Stop before using any
+# installed compiler, opening outputs or invoking an earlier bootstrap rung.
+echo 'E_SEMANTICS_UNPROVEN: build and release require checked translation proofs' >&2
+exit 78
+
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 ROOT="$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)"
 DIFF="$ROOT/apps/omega-diffusion"

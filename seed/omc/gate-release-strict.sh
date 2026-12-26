@@ -76,6 +76,12 @@
 #   --allow-pre-m8               Explicit compatibility mode for pre-M8 baseline binaries (off by default)
 #   -h, --help                   Print this usage header
 set -euo pipefail
+case "${1:-}" in -h|--help) sed -n '2,77p' "$0"; exit 0 ;; esac
+
+# No trusted source-to-artifact validator exists yet. Stop before using any
+# installed compiler, opening outputs or invoking an earlier bootstrap rung.
+echo 'E_SEMANTICS_UNPROVEN: build and release require checked translation proofs' >&2
+exit 78
 
 SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 REPO_ROOT="$(CDPATH='' cd -- "$SCRIPT_DIR/../.." && pwd)"
