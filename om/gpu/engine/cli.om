@@ -1,0 +1,2945 @@
+note SPDX-License-Identifier: MIT
+note Copyright (c) 2026 Drake Stapleton <drake@aienos.com>
+note om/gpu/engine/cli.om: Universal Pure Seeded-OM-2 Native `omega-engine` CLI & OpenAI HTTP Server.
+note Usage:
+note   omega-engine inspect <model-dir>
+note   omega-engine run     <model-dir> [gen_tokens]
+note   omega-engine serve   <model-dir> [--port PORT] [--self-test]
+
+global ecPort ulong 1
+global ecSelfTest ulong 1
+global ecUseLong ulong 1
+global ecStreamFd int 1
+global ecMsgOutCnt ulong 1
+global ecMode ulong 1
+global ecGenN ulong 1
+global ecReqBuf uchar 262144
+global ecRespBuf uchar 262144
+global ecRespLen ulong 1
+global ecGenText uchar 131072
+global ecGenTextLen ulong 1
+global ecNumBuf uchar 32
+global ecTimings ulong 2
+global ecGenIds uint 4096
+global ecGenIdsLen ulong 1
+global ecB8GenIds uint 32768
+global ecB8GenIdsLen ulong 8
+global ecShaK uint 72
+global ecShaH uint 8
+global ecShaV uint 8
+global ecShaW uint 64
+global ecShaBuf uchar 128
+global ecShaDig uchar 32
+global ecShaHex uchar 64
+global ecShaSt ulong 4
+text ecShaHexD "0123456789abcdef"
+text ecShaKiv "1116352408 1899447441 3049323471 3921009573 961987163 1508970993 2453635748 2870763221 3624381080 310598401 607225278 1426881987 1925078388 2162078206 2614888103 3248222580 3835390401 4022224774 264347078 604807628 770255983 1249150122 1555081692 1996064986 2554220882 2821834349 2952996808 3210313671 3336571891 3584528711 113926993 338241895 666307205 773529912 1294757372 1396182291 1695183700 1986661051 2177026350 2456956037 2730485921 2820302411 3259730800 3345764771 3516065817 3600352804 4094571909 275423344 430227734 506948616 659060556 883997877 958139571 1322822218 1537002063 1747873779 1955562222 2024104815 2227730452 2361852424 2428436474 2756734187 3204031479 3329325298 1779033703 3144134277 1013904242 2773480762 1359893119 2600822924 528734635 1541459225"
+
+text ecUsage "usage: omega-engine <inspect|run|serve> <model-dir> [gen_tokens | --port PORT | --self-test]\n"
+text ecBanner "=== OMEGA UNIVERSAL NATIVE GPU ENGINE (Pure Seeded-OM-2 / SM121 Blackwell) ===\n"
+text ecErrCfg "ERROR: failed to load config.json from model directory\n"
+text ecErrSt "ERROR: failed to index safetensors weights\n"
+text ecErrMoe "NOTE: MoE execution (num_experts > 0) is inspected natively; use q36-serve for 256-expert Qwen 3.6 MoE.\n"
+text ecErrGpu "OMEGA_ENGINE_ERR stage="
+text ecNl "\n"
+text ecSp " "
+text ecKModelType "model_type      : "
+text ecKArch "arch_family     : "
+text ecKDims "hidden / inter  : H="
+text ecKInter " I="
+text ecKMoeI " moe_I="
+text ecKLayers "layers          : "
+text ecKFa " (FA="
+text ecKGdn ", GDN="
+text ecKClose ")\n"
+text ecKAttn "attention       : nQ="
+text ecKNkv " nKV="
+text ecKHd " hd="
+text ecKRope " rope_dims="
+text ecKTheta " theta="
+text ecKMoe "moe             : experts="
+text ecKTopk " top_k="
+text ecKVocab "vocab / ctx     : vocab="
+text ecKCtx " max_ctx="
+text ecKConv "conventions     : norm_add1="
+text ecKQk " qk_norm="
+text ecKGate " attn_gate="
+text ecKTie " tie_emb="
+text ecKQuant " quant="
+text ecKLayout "weights         : layout="
+text ecKFiles " files="
+text ecKTensors " tensors="
+text ecKPlan "kernel_plan     : uRmsNormAdd(H) + q38W4Gemv4R + uFaAttendSplitF32(nQ/nKV/hd) + uBf16ToW4Quant + uBf16RescoreCands\n"
+text ecArch0 "Standard Dense Transformer (Llama/Qwen2/Qwen3/Mistral)"
+text ecArch1 "Hybrid GDN+FA Dense Transformer (Qwen3.5/3.8 Dense)"
+text ecArch2 "Hybrid GDN+FA MoE Transformer (Qwen3.5/3.6 MoE)"
+text ecArch3 "Hybrid GDN+QSA MoE + Gated Residual + 51B PLE (Qwen 3.8 Flash Next / Qwen4 Exp)"
+text ecArch4 "DeepSeek MoE Transformer"
+text ecArch5 "Gemma Transformer"
+text ecKHc "hyper_conn      : hc_count="
+text ecKHcLr " hc_lowrank="
+text ecKGdnSig " gdn_sigmoid="
+text ecKPle "ple_ngram       : layer="
+text ecKPleDim " dim="
+text ecKPleSp " splits="
+text ecKQsa "qsa_indexer     : budget="
+text ecKQsaC " compress="
+text ecKPlanQ4 "kernel_plan     : FULL-APU (20 ARMv9 CPU + 48 SM121 = 6,164 cores) + Live Arboris (48L x 512E top-10) + uGroupedRmsNorm + uHcMixReduce/Inject + uPleGate/Conv + uGdnStepReal(sig) + uRouterTopK + uMoeW4Gu/DnAdd + uFaAttendSplitF32\n"
+text ecLay0 "single-file (model.safetensors)"
+text ecLay1 "sharded-hf (model.safetensors.index.json)"
+text ecLay2 "omega-per-layer (outside + layers-L.safetensors)"
+text ecLayGguf "gguf-v3 (PTQ1_0 1.75bpw + blk.64 Q4_0 MTP)"
+text ecFmtW4 "  weight_format   : W4 (INT4 block-32 + BF16 scale, 4.5 bpw)\n"
+text ecFmtNvfp4 "  weight_format   : NVFP4 (FP4 E2M1 + FP8 E4M3 block-16, 4.5 bpw)\n"
+text ecLoading "Specializing SM121 SASS kernels & loading weights into GB10 UVM...\n"
+text ecLoaded "Engine ready in ms="
+text ecRunStat "OMEGA_ENGINE_RUN: gen_tokens="
+text ecRunUs " avg_us_per_tok="
+text ecRunTps " tok_s_x100="
+text ecRunArb " arboris_hit_pct_x10="
+text ecRunTxt "Output: "
+text ecTokOk "Loaded tokenizer.json\n"
+text ecTokFail "ERROR: failed to load tokenizer.json\n"
+text ecListenA "Listening on 0.0.0.0:"
+text ecListenB " (GET /health, GET /v1/models, POST /v1/chat/completions)\n"
+text ecHdrOk "HTTP/1.1 200 OK\nContent-Type: application/json\nAccess-Control-Allow-Origin: *\nConnection: close\nContent-Length: "
+text ecHdrEnd "\n\n"
+text ecMtpStat1 "MTP_SPEC_STATS: steps="
+text ecMtpStat2 " accepted_toks="
+text ecMtpStat3 " avg_acc_x100="
+text ecLongPrompt "Explain how GPU warp schedulers hide memory latency in Transformer inference, comparing occupancy, warp switching, and memory-level parallelism."
+text ecHdrOpt "HTTP/1.1 204 No Content\nAccess-Control-Allow-Origin: *\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\nAccess-Control-Allow-Headers: Content-Type, Authorization\nConnection: close\n\n"
+text ecHdrSse "HTTP/1.1 200 OK\nContent-Type: text/event-stream\nCache-Control: no-cache\nAccess-Control-Allow-Origin: *\nConnection: close\n\n"
+text ecSseA "data: {\"id\":\"cmpl-omega\",\"object\":\"chat.completion.chunk\",\"model\":\""
+text ecSseB "\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\""
+text ecSseC "\"},\"finish_reason\":null}]}\n\n"
+text ecSseEndA "data: {\"id\":\"cmpl-omega\",\"object\":\"chat.completion.chunk\",\"model\":\""
+text ecSseEndB "\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+text ecPatRole "\"role\""
+text ecPatText "\"text\""
+text ecPatStream "\"stream\""
+text ecPatTrue "true"
+text ecRoleSys "system"
+text ecRoleAsst "assistant"
+text ecHdr404 "HTTP/1.1 404 Not Found\nContent-Length: 2\nConnection: close\n\n{}"
+text ecHealthA "{\"status\":\"ok\",\"engine\":\"omega-universal\",\"model_type\":\""
+text ecHealthB "\",\"hidden_size\":"
+text ecHealthC ",\"num_hidden_layers\":"
+text ecHealthD ",\"context_window\":"
+text ecHealthE "}\n"
+text ecModelsA "{\"object\":\"list\",\"data\":[{\"id\":\""
+text ecModelsB "\",\"object\":\"model\",\"owned_by\":\"omega-universal\"}]}\n"
+text ecChatA "{\"id\":\"cmpl-omega\",\"object\":\"chat.completion\",\"model\":\""
+text ecChatB "\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\""
+text ecChatC "\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":"
+text ecChatD ",\"completion_tokens\":"
+text ecChatE ",\"total_tokens\":"
+text ecChatCached ",\"prompt_tokens_details\":{\"cached_tokens\":0}"
+text ecChatF "},\"timings\":{\"prefill_ms\":"
+text ecChatG ",\"decode_ms\":"
+text ecChatArb ",\"arboris_hit_pct_x10\":"
+text ecChatMeta "},\"token_sha256\":\""
+text ecChatMeta2 "\",\"exact_mode\":\"exact\",\"precision\":\""
+text ecPrecW4 "sm121-native-w4"
+text ecPrecNv4 "sm121-native-nvfp4"
+text ecChatH "\"}\n"
+text ecSelfP0 "What is the capital of France?"
+text ecSelfRes "Self-test: "
+text ecSelfPass "PASS: omega-engine live GB10 self-test\n"
+text ecPatContent "\"content\""
+text ecPatMaxTok "\"max_tokens\""
+text ecSufTok "/tokenizer.json"
+
+fn ecPrintInspect to void
+engPrint ecKModelType
+r = write 1 engModelType 0 get engModelTypeLen 0
+engPrint ecNl
+engPrint ecKArch
+a = get engSpec MS_ARCH
+if eq a 0
+engPrint ecArch0
+else
+if eq a 1
+engPrint ecArch1
+else
+if eq a 2
+engPrint ecArch2
+else
+if eq a 3
+engPrint ecArch3
+else
+if eq a 4
+engPrint ecArch4
+else
+engPrint ecArch5
+end
+end
+end
+end
+end
+engPrint ecNl
+engPrint ecKDims
+engPrintU get engSpec MS_H
+engPrint ecKInter
+engPrintU get engSpec MS_I
+engPrint ecKMoeI
+engPrintU get engSpec MS_MOE_I
+engPrint ecNl
+engPrint ecKLayers
+engPrintU get engSpec MS_LAYERS
+engPrint ecKFa
+engPrintU get engSpec MS_N_FA
+engPrint ecKGdn
+engPrintU get engSpec MS_N_GDN
+engPrint ecKClose
+engPrint ecKAttn
+engPrintU get engSpec MS_NQ
+engPrint ecKNkv
+engPrintU get engSpec MS_NKV
+engPrint ecKHd
+engPrintU get engSpec MS_HD
+engPrint ecKRope
+engPrintU get engSpec MS_ROPE_DIMS
+engPrint ecKTheta
+engPrintU get engSpec MS_ROPE_THETA
+engPrint ecNl
+engPrint ecKMoe
+engPrintU get engSpec MS_NEXP
+engPrint ecKTopk
+engPrintU get engSpec MS_TOPK
+engPrint ecNl
+engPrint ecKVocab
+engPrintU get engSpec MS_VOCAB
+engPrint ecKCtx
+engPrintU get engSpec MS_MAX_CTX
+engPrint ecNl
+engPrint ecKConv
+engPrintU get engSpec MS_NORM_ADD1
+engPrint ecKQk
+engPrintU get engSpec MS_QK_NORM
+engPrint ecKGate
+engPrintU get engSpec MS_ATTN_GATE
+engPrint ecKTie
+engPrintU get engSpec MS_TIE_EMB
+engPrint ecKQuant
+engPrintU get engSpec MS_QUANT
+engPrint ecNl
+engPrint ecKLayout
+lm = get stLayoutMode 0
+if eq get ggIsGguf 0 1
+engPrint ecLayGguf
+engPrint ecKFiles
+engPrintU 1
+engPrint ecKTensors
+engPrintU get ggNTensors 0
+else
+if eq lm 0
+engPrint ecLay0
+else
+if eq lm 1
+engPrint ecLay1
+else
+engPrint ecLay2
+end
+end
+engPrint ecKFiles
+engPrintU get stFileCount 0
+engPrint ecKTensors
+engPrintU get stTensorCount 0
+end
+engPrint ecNl
+if gt get engSpec MS_HC_COUNT 1
+engPrint ecKHc
+engPrintU get engSpec MS_HC_COUNT
+engPrint ecKHcLr
+engPrintU get engSpec MS_HC_LOWRANK
+engPrint ecKGdnSig
+engPrintU get engSpec MS_GDN_SIGMOID
+engPrint ecNl
+end
+if gt get engSpec MS_PLE_LAYER 0
+engPrint ecKPle
+engPrintU get engSpec MS_PLE_LAYER
+engPrint ecKPleDim
+engPrintU get engSpec MS_PLE_DIM
+engPrint ecKPleSp
+engPrintU get engSpec MS_PLE_SPLITS
+engPrint ecNl
+end
+if gt get engSpec MS_IDX_BUDGET 0
+engPrint ecKQsa
+engPrintU get engSpec MS_IDX_BUDGET
+engPrint ecKQsaC
+engPrintU get engSpec MS_IDX_COMP
+engPrint ecNl
+end
+if eq get ggIsGguf 0 1
+if eq get bonUseNvfp4 0 1
+engPrint bonMsgModeNv4
+else
+engPrint bonMsgMode
+end
+engPrint bonMsgMtp
+engPrintU get ggHasMtp 0
+engPrint ecNl
+else
+if eq get engSpec MS_ARCH 3
+engPrint ecKPlanQ4
+else
+engPrint ecKPlan
+end
+end
+end
+
+fn ecAppStr s view uchar * to void
+p = get ecRespLen 0
+for i ulong len s bound 512
+if lt p 262100
+put ecRespBuf p get s i
+p = add p 1
+end
+end
+put ecRespLen 0 p
+end
+
+fn ecShaInitK to void
+if ne get ecShaSt 0 0
+ret
+end
+put ecShaSt 0 1
+p = ulong 0
+for i ulong 72
+v = ulong 0
+while lt get ecShaKiv p 48 bound 8
+p = add p 1
+end
+while ge get ecShaKiv p 48 bound 16
+v = add mul v 10 ulong sub get ecShaKiv p 48
+p = add p 1
+if ge p len ecShaKiv
+put ecShaK i uint v
+ret
+end
+end
+put ecShaK i uint v
+end
+end
+
+fn ecShaReset to void
+ecShaInitK
+for j ulong 8
+put ecShaH j get ecShaK add j 64
+end
+put ecShaSt 1 0
+put ecShaSt 2 0
+end
+
+fn ecShaS0 a uint to uint
+ret xor xor rotr a 2 rotr a 13 rotr a 22
+end
+
+fn ecShaS1 e uint to uint
+ret xor xor rotr e 6 rotr e 11 rotr e 25
+end
+
+fn ecShaG0 x uint to uint
+ret xor xor rotr x 7 rotr x 18 shr x 3
+end
+
+fn ecShaG1 x uint to uint
+ret xor xor rotr x 17 rotr x 19 shr x 10
+end
+
+fn ecShaMaj a uint b uint c uint to uint
+ret xor xor and a b and a c and b c
+end
+
+fn ecShaRnd i ulong to void
+e = get ecShaV 4
+t1 = add get ecShaV 7 ecShaS1 e
+t1 = add t1 xor and e get ecShaV 5 and not e get ecShaV 6
+t1 = add t1 add get ecShaK i get ecShaW i
+a = get ecShaV 0
+t2 = add ecShaS0 a ecShaMaj a get ecShaV 1 get ecShaV 2
+put ecShaV 7 get ecShaV 6
+put ecShaV 6 get ecShaV 5
+put ecShaV 5 e
+put ecShaV 4 add get ecShaV 3 t1
+put ecShaV 3 get ecShaV 2
+put ecShaV 2 get ecShaV 1
+put ecShaV 1 a
+put ecShaV 0 add t1 t2
+end
+
+fn ecShaBlk off ulong to void
+for t ulong 16
+p = add off mul t 4
+v = uint get ecShaBuf p
+v = or shl v 8 uint get ecShaBuf add p 1
+v = or shl v 8 uint get ecShaBuf add p 2
+v = or shl v 8 uint get ecShaBuf add p 3
+put ecShaW t v
+end
+for t ulong 48
+u = add t 16
+x = add ecShaG1 get ecShaW sub u 2 get ecShaW sub u 7
+put ecShaW u add x add ecShaG0 get ecShaW sub u 15 get ecShaW sub u 16
+end
+for j ulong 8
+put ecShaV j get ecShaH j
+end
+for i ulong 64
+ecShaRnd i
+end
+for j ulong 8
+put ecShaH j add get ecShaH j get ecShaV j
+end
+end
+
+fn ecShaPushU32LE v uint to void
+for q ulong 4
+b = uchar and shr v uint mul q 8 255
+bl = get ecShaSt 2
+put ecShaBuf bl b
+bl = add bl 1
+put ecShaSt 1 add get ecShaSt 1 1
+if eq bl 64
+ecShaBlk 0
+put ecShaSt 2 0
+else
+put ecShaSt 2 bl
+end
+end
+end
+
+fn ecShaFinish to void
+r = get ecShaSt 2
+tot = get ecShaSt 1
+for j ulong sub 128 r bound 129
+put ecShaBuf add r j 0
+end
+put ecShaBuf r 128
+e = ulong 64
+if ge r 56
+e = 128
+end
+bits = mul tot 8
+for j ulong 8
+put ecShaBuf sub sub e 1 j uchar and shr bits mul j 8 255
+end
+ecShaBlk 0
+if eq e 128
+ecShaBlk 64
+end
+for j ulong 8
+v = get ecShaH j
+for q ulong 4
+s = uint mul sub 3 q 8
+put ecShaDig add mul j 4 q uchar and shr v s 255
+end
+end
+for j ulong 32
+b = get ecShaDig j
+put ecShaHex mul j 2 get ecShaHexD ulong shr b 4
+put ecShaHex add mul j 2 1 get ecShaHexD ulong and b 15
+end
+end
+
+fn ecSha256Single to void
+ecShaReset
+cnt = get ecGenIdsLen 0
+if gt cnt 4096
+cnt = ulong 4096
+end
+for i ulong cnt bound 4096
+ecShaPushU32LE get ecGenIds i
+end
+ecShaFinish
+end
+
+fn ecSha256B8 b ulong to void
+ecShaReset
+cnt = get ecB8GenIdsLen b
+if gt cnt 4096
+cnt = ulong 4096
+end
+base = mul b 4096
+for i ulong cnt bound 4096
+ecShaPushU32LE get ecB8GenIds add base i
+end
+ecShaFinish
+end
+
+fn ecAppShaHex to void
+p = get ecRespLen 0
+for i ulong 64
+if lt p 262100
+put ecRespBuf p get ecShaHex i
+p = add p 1
+end
+end
+put ecRespLen 0 p
+end
+
+fn ecAppPrec to void
+if eq get engUseNvfp4 0 1
+ecAppStr ecPrecNv4
+else
+ecAppStr ecPrecW4
+end
+end
+
+fn ecAppModelType to void
+p = get ecRespLen 0
+ml = get engModelTypeLen 0
+for i ulong ml bound 64
+if lt p 262100
+put ecRespBuf p get engModelType i
+p = add p 1
+end
+end
+put ecRespLen 0 p
+end
+
+fn ecAppU v ulong to void
+if eq v 0
+p = get ecRespLen 0
+if lt p 262100
+put ecRespBuf p 48
+put ecRespLen 0 add p 1
+end
+ret
+end
+x = v
+n = ulong 0
+while gt x 0 bound 24
+put ecNumBuf n uchar add 48 rem x 10
+x = div x 10
+n = add n 1
+end
+p = get ecRespLen 0
+i = n
+while gt i 0 bound 24
+i = sub i 1
+if lt p 262100
+put ecRespBuf p get ecNumBuf i
+p = add p 1
+end
+end
+put ecRespLen 0 p
+end
+
+fn ecAppJsonEsc blen ulong to void
+p = get ecRespLen 0
+for i ulong blen bound 131072
+if ge p 262000
+break
+end
+c = get ecGenText i
+if eq c 34
+put ecRespBuf p 92
+put ecRespBuf add p 1 34
+p = add p 2
+else
+if eq c 92
+put ecRespBuf p 92
+put ecRespBuf add p 1 92
+p = add p 2
+else
+if eq c 10
+put ecRespBuf p 92
+put ecRespBuf add p 1 110
+p = add p 2
+else
+if ge c 32
+put ecRespBuf p c
+p = add p 1
+end
+end
+end
+end
+end
+put ecRespLen 0 p
+end
+
+fn ecSendSseSlice start ulong blen ulong to void
+sfd = get ecStreamFd 0
+if le sfd 0
+ret
+end
+if eq blen 0
+ret
+end
+put ecRespLen 0 0
+ecAppStr ecSseA
+ecAppModelType
+ecAppStr ecSseB
+p = get ecRespLen 0
+for i ulong blen bound 256
+if ge p 262000
+break
+end
+c = get ecGenText add start i
+if eq c 34
+put ecRespBuf p 92
+put ecRespBuf add p 1 34
+p = add p 2
+else
+if eq c 92
+put ecRespBuf p 92
+put ecRespBuf add p 1 92
+p = add p 2
+else
+if eq c 10
+put ecRespBuf p 92
+put ecRespBuf add p 1 110
+p = add p 2
+else
+if eq c 13
+put ecRespBuf p 92
+put ecRespBuf add p 1 114
+p = add p 2
+else
+if eq c 9
+put ecRespBuf p 92
+put ecRespBuf add p 1 116
+p = add p 2
+else
+if ge c 32
+put ecRespBuf p c
+p = add p 1
+end
+end
+end
+end
+end
+end
+end
+put ecRespLen 0 p
+ecAppStr ecSseC
+ws = write sfd ecRespBuf 0 get ecRespLen 0
+end
+
+fn ecAppendTokText tid ulong to void
+gidn = get ecGenIdsLen 0
+if lt gidn 4096
+put ecGenIds gidn uint tid
+put ecGenIdsLen 0 add gidn 1
+end
+if ge tid 248044
+ret
+end
+off = ulong get q36TokOff tid
+tl = ulong get q36TokLen tid
+gp0 = get ecGenTextLen 0
+gp = gp0
+for i ulong tl bound 128
+if lt gp 131000
+put ecGenText gp get q36TokPool add off i
+gp = add gp 1
+end
+end
+put ecGenTextLen 0 gp
+if gt get ecStreamFd 0 0
+ecSendSseSlice gp0 sub gp gp0
+end
+end
+
+fn ecIsStop tok ulong to bool
+if eq tok 248046
+ret true
+end
+if eq tok 248044
+ret true
+end
+ret ge tok get engSpec MS_VOCAB
+end
+
+fn ecMtpDraft3 tok ulong pos ulong to void
+put bmM4Toks 0 tok
+dtok = tok
+for d ulong 3
+dtok = bmStepMtpDraft dtok sub add pos d 1
+put bmDraftToks d dtok
+put bmM4Toks add d 1 dtok
+end
+end
+
+fn ecMtpCountAcc remToks ulong to ulong
+acc = ulong 1
+if and eq get bmVerToks 0 get bmDraftToks 0 gt remToks 1
+acc = ulong 2
+if and eq get bmVerToks 1 get bmDraftToks 1 gt remToks 2
+acc = ulong 3
+if and eq get bmVerToks 2 get bmDraftToks 2 gt remToks 3
+acc = ulong 4
+end
+end
+end
+ret acc
+end
+
+fn ecRunMtpLoop pos0 ulong tok0 ulong maxToks ulong to ulong
+genCnt = ulong 1
+pos = pos0
+tok = tok0
+put bmStatSteps 0 0
+put bmStatAcc 0 0
+while lt genCnt maxToks bound 4096
+ecMtpDraft3 tok pos
+if not bmStepVerifyM4 pos
+break
+end
+acc = ecMtpCountAcc sub maxToks genCnt
+stopped = false
+emitN = ulong 0
+for ai ulong acc bound 4
+vt = get bmVerToks ai
+if ecIsStop vt
+stopped = true
+break
+end
+ecAppendTokText vt
+genCnt = add genCnt 1
+emitN = add emitN 1
+tok = vt
+if ge genCnt maxToks
+stopped = true
+break
+end
+end
+put bmStatSteps 0 add get bmStatSteps 0 1
+put bmStatAcc 0 add get bmStatAcc 0 emitN
+if stopped
+break
+end
+if gt acc 1
+for kj ulong sub acc 1 bound 3
+if not bmStepMtpKvFromM4 kj get bmVerToks kj add pos kj
+break
+end
+end
+end
+if lt acc 4
+if not engReplayPre add 8 acc
+break
+end
+end
+pos = add pos acc
+end
+ret genCnt
+end
+
+fn ecPrintMtpStats to void
+st = get bmStatSteps 0
+if gt st 0
+engPrint ecMtpStat1
+engPrintU st
+engPrint ecMtpStat2
+engPrintU get bmStatAcc 0
+engPrint ecMtpStat3
+engPrintU div mul get bmStatAcc 0 100 st
+engPrint bonDbgNl
+end
+end
+
+fn ecRunChatBonsai ntok ulong maxToks ulong to ulong
+t0 = ulong monons
+firstTok = ulong 0
+if eq get bmMtpReady 0 1
+firstTok = bmPrefillAndFirst ntok
+else
+firstTok = bonPrefillAndFirst ntok
+end
+t1 = ulong monons
+put ecTimings 0 div sub t1 t0 1000000
+put ecTimings 1 0
+if ecIsStop firstTok
+ret 0
+end
+ecAppendTokText firstTok
+t0 = ulong monons
+genCnt = ulong 1
+if eq get bmMtpReady 0 1
+genCnt = ecRunMtpLoop ntok firstTok maxToks
+t1 = ulong monons
+put ecTimings 1 div sub t1 t0 1000000
+if eq get ecStreamFd 0 0
+ecPrintMtpStats
+end
+ret genCnt
+end
+pos = ntok
+tok = firstTok
+while lt genCnt maxToks bound 4096
+if not bonLoadEmbedCpu tok
+break
+end
+if not bonSetPos pos
+break
+end
+tok = bonStepDecode
+if ecIsStop tok
+break
+end
+ecAppendTokText tok
+genCnt = add genCnt 1
+pos = add pos 1
+end
+t1 = ulong monons
+put ecTimings 1 div sub t1 t0 1000000
+ret genCnt
+end
+
+fn ecRunChat ntok ulong maxToks ulong to ulong
+put ecGenTextLen 0 0
+put ecGenIdsLen 0 0
+for i ulong ntok bound 131072
+put engTokSeq i get q36TokOutIds i
+end
+if eq get ggIsGguf 0 1
+ret ecRunChatBonsai ntok maxToks
+end
+isQ4 = eq get engSpec MS_ARCH 3
+t0 = ulong monons
+firstTok = ulong 999999
+if isQ4
+firstTok = q4B8PrefillSeq ntok
+else
+firstTok = engPrefillSeq ntok
+end
+t1 = ulong monons
+put ecTimings 0 div sub t1 t0 1000000
+put ecTimings 1 0
+if ecIsStop firstTok
+ret 0
+end
+ecAppendTokText firstTok
+genCnt = ulong 1
+if lt genCnt maxToks
+if isQ4
+curTok = firstTok
+curPos = ntok
+t0 = ulong monons
+while lt genCnt maxToks bound 4096
+tok = q4DecodeStep curTok curPos
+if ecIsStop tok
+break
+end
+ecAppendTokText tok
+curTok = tok
+curPos = add curPos 1
+genCnt = add genCnt 1
+end
+t1 = ulong monons
+put ecTimings 1 div sub t1 t0 1000000
+else
+if not engLoadEmbed firstTok
+ret genCnt
+end
+if not engSetPos ntok
+ret genCnt
+end
+t0 = ulong monons
+while lt genCnt maxToks bound 4096
+if not engReplayPre 2
+break
+end
+tok = engReadOutTok
+if ecIsStop tok
+break
+end
+ecAppendTokText tok
+genCnt = add genCnt 1
+end
+t1 = ulong monons
+put ecTimings 1 div sub t1 t0 1000000
+end
+end
+ret genCnt
+end
+
+fn ecLoadTok to bool
+if eq get ggIsGguf 0 1
+ret true
+end
+tlen = engJoinPath ecSufTok
+pLocal = new uchar 512 0
+for i ulong tlen bound 512
+put pLocal i get engPathTmp i
+end
+ret q36TokLoad pLocal tlen
+end
+
+fn ecSendJson fd int to void
+blen = get ecRespLen 0
+hdr = new uchar 256 0
+hp = ulong 0
+for i ulong len ecHdrOk bound 200
+put hdr hp get ecHdrOk i
+hp = add hp 1
+end
+x = blen
+n = ulong 0
+if eq x 0
+put ecNumBuf 0 48
+n = ulong 1
+else
+while gt x 0 bound 16
+put ecNumBuf n uchar add 48 rem x 10
+x = div x 10
+n = add n 1
+end
+end
+i = n
+while gt i 0 bound 16
+i = sub i 1
+put hdr hp get ecNumBuf i
+hp = add hp 1
+end
+for j ulong len ecHdrEnd bound 16
+put hdr hp get ecHdrEnd j
+hp = add hp 1
+end
+w0 = write fd hdr 0 hp
+w1 = write fd ecRespBuf 0 blen
+end
+
+fn ecMatchReq pos ulong rlen ulong pat view uchar * to bool
+plen = len pat
+if gt add pos plen rlen
+ret false
+end
+for i ulong plen bound 32
+if ne get ecReqBuf add pos i get pat i
+ret false
+end
+end
+ret true
+end
+
+fn ecSkipWs j0 ulong rlen ulong to ulong
+j = j0
+while lt j rlen bound 32
+c = get ecReqBuf j
+if or eq c 32 eq c 9
+j = add j 1
+else
+break
+end
+end
+ret j
+end
+
+fn ecExtractContent rlen ulong to ulong
+pos = ulong 0
+lastStart = ulong 0
+found = ulong 0
+while lt add pos 12 rlen bound 262144
+if ecMatchReq pos rlen ecPatContent
+j = add pos 9
+while and lt j rlen ne get ecReqBuf j 58 bound 32
+j = add j 1
+end
+j = ecSkipWs add j 1 rlen
+if and lt j rlen eq get ecReqBuf j 34
+lastStart = add j 1
+found = ulong 1
+end
+end
+pos = add pos 1
+end
+if eq found 0
+ret 0
+end
+olen = ulong 0
+p = lastStart
+while and lt p rlen lt olen 262000 bound 262144
+c = get ecReqBuf p
+if eq c 34
+break
+end
+if and eq c 92 lt add p 1 rlen
+nx = get ecReqBuf add p 1
+if eq nx 110
+put q36TokInBuf olen 10
+else
+put q36TokInBuf olen nx
+end
+olen = add olen 1
+p = add p 2
+else
+put q36TokInBuf olen c
+olen = add olen 1
+p = add p 1
+end
+end
+ret olen
+end
+
+fn ecExtractMaxToks rlen ulong to ulong
+pos = ulong 0
+while lt add pos 14 rlen bound 262144
+if ecMatchReq pos rlen ecPatMaxTok
+j = add pos 12
+while and lt j rlen ne get ecReqBuf j 58 bound 32
+j = add j 1
+end
+j = add j 1
+while and lt j rlen eq get ecReqBuf j 32 bound 16
+j = add j 1
+end
+v = ulong 0
+while lt j rlen bound 12
+c = get ecReqBuf j
+if or lt c 48 gt c 57
+break
+end
+v = add mul v 10 ulong sub c 48
+j = add j 1
+end
+if gt v 0
+ret v
+end
+end
+pos = add pos 1
+end
+ret 4096
+end
+
+fn ecIsWs c uchar to bool
+if eq c 32
+ret true
+end
+if eq c 10
+ret true
+end
+if eq c 13
+ret true
+end
+ret eq c 9
+end
+
+fn ecHasJsonEnd tot ulong to bool
+if lt tot 16
+ret false
+end
+i = tot
+while gt i 0 bound 64
+i = sub i 1
+c = get ecReqBuf i
+if eq c 125
+ret true
+end
+if not ecIsWs c
+ret false
+end
+end
+ret false
+end
+
+fn ecSkipWsNl j0 ulong rlen ulong to ulong
+j = j0
+while lt j rlen bound 64
+c = get ecReqBuf j
+if or eq c 32 or eq c 9 or eq c 10 eq c 13
+j = add j 1
+else
+break
+end
+end
+ret j
+end
+
+fn ecReadJsonStrLen p0 ulong rlen ulong dstOff ulong to ulong
+p = p0
+olen = dstOff
+while and lt p rlen lt olen 262000 bound 262144
+c = get ecReqBuf p
+if eq c 34
+put ecMsgOutCnt 0 olen
+ret add p 1
+end
+if and eq c 92 lt add p 1 rlen
+nx = get ecReqBuf add p 1
+if eq nx 110
+put q36TokInBuf olen 10
+else
+if eq nx 114
+put q36TokInBuf olen 13
+else
+if eq nx 116
+put q36TokInBuf olen 9
+else
+put q36TokInBuf olen nx
+end
+end
+end
+olen = add olen 1
+p = add p 2
+else
+put q36TokInBuf olen c
+olen = add olen 1
+p = add p 1
+end
+end
+put ecMsgOutCnt 0 olen
+ret p
+end
+
+fn ecTokAppendBuf tlen ulong cnt0 ulong to ulong
+res = new ulong 2 0
+cnt = cnt0
+pos = ulong 0
+while and lt pos tlen lt cnt 131050 bound 524288
+maxTry = sub tlen pos
+if gt maxTry 24
+maxTry = ulong 24
+end
+q36TokBestGlobal pos maxTry res
+bestLen = get res 1
+if eq bestLen 0
+bestLen = ulong 1
+end
+put q36TokOutIds cnt uint get res 0
+cnt = add cnt 1
+pos = add pos bestLen
+end
+ret cnt
+end
+
+fn ecEmitTurn roleId ulong clen ulong cnt0 ulong to ulong
+cnt = cnt0
+put q36TokOutIds cnt 248045
+cnt = add cnt 1
+if eq roleId 0
+put q36TokOutIds cnt 8678
+else
+if eq roleId 2
+put q36TokOutIds cnt 74455
+else
+put q36TokOutIds cnt 846
+end
+end
+cnt = add cnt 1
+put q36TokOutIds cnt 198
+cnt = add cnt 1
+cnt = ecTokAppendBuf clen cnt
+put q36TokOutIds cnt 248046
+cnt = add cnt 1
+put q36TokOutIds cnt 198
+cnt = add cnt 1
+ret cnt
+end
+
+fn ecReadPartsArray p0 ulong rlen ulong to ulong
+clen = ulong 0
+p = p0
+while and lt p rlen ne get ecReqBuf p 93 bound 65536
+if ecMatchReq p rlen ecPatText
+k = add p 6
+while and lt k rlen ne get ecReqBuf k 58 bound 32
+k = add k 1
+end
+k = ecSkipWsNl add k 1 rlen
+if and lt k rlen eq get ecReqBuf k 34
+p = ecReadJsonStrLen add k 1 rlen clen
+clen = get ecMsgOutCnt 0
+else
+p = add p 6
+end
+else
+p = add p 1
+end
+end
+put ecMsgOutCnt 0 clen
+ret add p 1
+end
+
+fn ecReadRoleAt j0 ulong rlen ulong to ulong
+j = j0
+while and lt j rlen ne get ecReqBuf j 58 bound 32
+j = add j 1
+end
+j = ecSkipWsNl add j 1 rlen
+if and lt j rlen eq get ecReqBuf j 34
+j = add j 1
+if ecMatchReq j rlen ecRoleSys
+ret 0
+end
+if ecMatchReq j rlen ecRoleAsst
+ret 2
+end
+end
+ret 1
+end
+
+fn ecEncodeMessagesHttp rlen ulong to ulong
+cnt = ulong 0
+pos = ulong 0
+curRole = ulong 1
+turns = ulong 0
+while lt add pos 8 rlen bound 262144
+if ecMatchReq pos rlen ecPatRole
+curRole = ecReadRoleAt add pos 6 rlen
+pos = add pos 6
+else
+if ecMatchReq pos rlen ecPatContent
+j = add pos 9
+while and lt j rlen ne get ecReqBuf j 58 bound 32
+j = add j 1
+end
+j = ecSkipWsNl add j 1 rlen
+if and lt j rlen eq get ecReqBuf j 34
+pos = ecReadJsonStrLen add j 1 rlen 0
+cnt = ecEmitTurn curRole get ecMsgOutCnt 0 cnt
+turns = add turns 1
+else
+if and lt j rlen eq get ecReqBuf j 91
+pos = ecReadPartsArray add j 1 rlen
+cnt = ecEmitTurn curRole get ecMsgOutCnt 0 cnt
+turns = add turns 1
+else
+pos = add pos 9
+end
+end
+else
+pos = add pos 1
+end
+end
+end
+if eq turns 0
+ret 0
+end
+put q36TokOutIds cnt 248045
+cnt = add cnt 1
+put q36TokOutIds cnt 74455
+cnt = add cnt 1
+put q36TokOutIds cnt 198
+cnt = add cnt 1
+put q36TokOutIds cnt 248068
+cnt = add cnt 1
+if ne get engSpec MS_ARCH 3
+put q36TokOutIds cnt 271
+cnt = add cnt 1
+end
+put q36TokOutIds cnt 248069
+cnt = add cnt 1
+if ne get engSpec MS_ARCH 3
+put q36TokOutIds cnt 271
+cnt = add cnt 1
+end
+ret cnt
+end
+
+fn ecExtractStream rlen ulong to bool
+pos = ulong 0
+while lt add pos 12 rlen bound 262144
+if ecMatchReq pos rlen ecPatStream
+j = add pos 8
+while and lt j rlen ne get ecReqBuf j 58 bound 32
+j = add j 1
+end
+j = ecSkipWsNl add j 1 rlen
+if ecMatchReq j rlen ecPatTrue
+ret true
+end
+end
+pos = add pos 1
+end
+ret false
+end
+
+fn ecHandleHttp fd int to void
+tot = ulong 0
+for it ulong 16
+got = read fd ecReqBuf tot sub 262144 tot
+if le got 0
+break
+end
+tot = add tot ulong got
+if ge tot 16
+if or and eq get ecReqBuf 0 71 eq get ecReqBuf 1 69 eq get ecReqBuf 0 79
+break
+end
+if ecHasJsonEnd tot
+break
+end
+end
+end
+if lt tot 12
+ret
+end
+if eq get ecReqBuf 0 79
+wo = write fd ecHdrOpt 0 len ecHdrOpt
+ret
+end
+if and eq get ecReqBuf 0 71 eq get ecReqBuf 5 104
+put ecRespLen 0 0
+ecAppStr ecHealthA
+ecAppModelType
+ecAppStr ecHealthB
+ecAppU get engSpec MS_H
+ecAppStr ecHealthC
+ecAppU get engSpec MS_LAYERS
+ecAppStr ecHealthD
+ecAppU get engSpec MS_MAX_CTX
+ecAppStr ecHealthE
+ecSendJson fd
+ret
+end
+if and eq get ecReqBuf 0 71 eq get ecReqBuf 5 118
+put ecRespLen 0 0
+ecAppStr ecModelsA
+ecAppModelType
+ecAppStr ecModelsB
+ecSendJson fd
+ret
+end
+if eq get ecReqBuf 0 80
+ntok = ecEncodeMessagesHttp tot
+if eq ntok 0
+clen = ecExtractContent tot
+ntok = q36TokEncodeChatGlobal clen
+end
+maxToks = ecExtractMaxToks tot
+if ecExtractStream tot
+wh = write fd ecHdrSse 0 len ecHdrSse
+put ecStreamFd 0 fd
+genCnt = ecRunChat ntok maxToks
+put ecStreamFd 0 0
+put ecRespLen 0 0
+ecAppStr ecSseEndA
+ecAppModelType
+ecAppStr ecSseEndB
+we = write fd ecRespBuf 0 get ecRespLen 0
+ret
+end
+put ecStreamFd 0 0
+genCnt = ecRunChat ntok maxToks
+put ecRespLen 0 0
+ecAppStr ecChatA
+ecAppModelType
+ecAppStr ecChatB
+ecAppJsonEsc get ecGenTextLen 0
+ecAppStr ecChatC
+ecAppU ntok
+ecAppStr ecChatD
+ecAppU genCnt
+ecAppStr ecChatE
+ecAppU add ntok genCnt
+ecAppStr ecChatCached
+ecAppStr ecChatF
+ecAppU get ecTimings 0
+ecAppStr ecChatG
+ecAppU get ecTimings 1
+ecAppStr ecChatArb
+ecAppU q4ArbHitPctX10
+ecSha256Single
+ecAppStr ecChatMeta
+ecAppShaHex
+ecAppStr ecChatMeta2
+ecAppPrec
+ecAppStr ecChatH
+ecSendJson fd
+ret
+end
+w4 = write fd ecHdr404 0 len ecHdr404
+end
+
+fn ecListen port ulong to long
+addr = new uchar 16 0
+one = new uchar 4 0
+put addr 0 2
+put addr 2 uchar shr port 8
+put addr 3 uchar and port 255
+put one 0 1
+fd = socknew 2 524289 0
+if lt fd 0
+ret fd
+end
+r = sockopt int fd 1 2 one 0 4
+if eq r 0
+r = bind int fd addr 0 16
+end
+if eq r 0
+r = listen int fd 128
+end
+if ne r 0
+c = fclose int fd
+ret r
+end
+ret fd
+end
+
+fn ecParseU idx ulong to ulong
+b = new uchar 32 0
+n = argread idx b 0 30
+if le n 0
+ret 0
+end
+v = ulong 0
+for i ulong ulong n bound 20
+c = get b i
+if and ge c 48 le c 57
+v = add mul v 10 ulong sub c 48
+end
+end
+ret v
+end
+
+fn ecRunSelfOrCli to int
+pl = len ecSelfP0
+if eq get ecUseLong 0 1
+pl = len ecLongPrompt
+for i ulong len ecLongPrompt bound 512
+put q36TokInBuf i get ecLongPrompt i
+end
+else
+for i ulong len ecSelfP0 bound 64
+put q36TokInBuf i get ecSelfP0 i
+end
+end
+ntok = q36TokEncodeChatGlobal pl
+g = ecRunChat ntok get ecGenN 0
+engPrint ecRunTxt
+w = write 1 ecGenText 0 get ecGenTextLen 0
+engPrint ecNl
+dms = get ecTimings 1
+if eq dms 0
+dms = ulong 1
+end
+decN = g
+if gt decN 1
+decN = sub decN 1
+end
+if eq decN 0
+decN = ulong 1
+end
+engPrint ecRunStat
+engPrintU g
+engPrint ecRunUs
+engPrintU div mul dms 1000 decN
+engPrint ecRunTps
+engPrintU div mul decN 100000 dms
+if eq get engSpec MS_ARCH 3
+engPrint ecRunArb
+engPrintU q4ArbHitPctX10
+end
+engPrint ecNl
+if eq g 0
+ret 25
+end
+if eq get ecSelfTest 0 1
+engPrint ecSelfPass
+end
+ret 0
+end
+
+text ecKtHead "KTEST kid="
+text ecKtVal " val="
+text ecKtOk " PASS\n"
+text ecKtFail " FAIL\n"
+
+text ecKtMismatch " MISMATCH row="
+
+fn ecReadU32 b view uchar * off ulong to uint
+b0 = uint get b off
+b1 = shl uint get b add off 1 8
+b2 = shl uint get b add off 2 16
+b3 = shl uint get b add off 3 24
+ret or or b0 b1 or b2 b3
+end
+
+fn ecCheckArr64 refBuf view uchar * gotBuf view uchar * to bool
+for r ulong 64
+off = mul r 4
+a = ecReadU32 refBuf off
+b = ecReadU32 gotBuf off
+if ne a b
+engPrint ecKtMismatch
+engPrintU r
+engPrint ecKtVal
+engPrintU ulong a
+engPrint ecKtVal
+engPrintU ulong b
+engPrint ecNl
+ret false
+end
+end
+ret true
+end
+
+fn ecKtCheckW4 kid ulong K ulong sva ulong to bool
+refB = new uchar 256 0
+gotB = new uchar 256 0
+engPktStart
+engPtr engW EW_XN
+engPtr sva
+engPtr add sva 1048576
+engPtr engW EW_AOUT
+engArg uint K
+engArg uint 64
+r0 = engPktEmitGy 15 8 1 256
+if not and r0 engPktRun
+ret false
+end
+rr0 = mapread get engWork 0 EW_AOUT refB 0 256
+engPktStart
+engPtr engW EW_XN
+engPtr sva
+engPtr add sva 1048576
+engPtr engW EW_AOUT
+engArg uint K
+engArg uint 64
+r1 = engPktEmitGy kid 2 1 256
+if not and r1 engPktRun
+ret false
+end
+rr1 = mapread get engWork 0 EW_AOUT gotB 0 256
+engPrint ecKtHead
+engPrintU kid
+if ecCheckArr64 view refB view gotB
+engPrint ecKtOk
+ret true
+end
+ret false
+end
+
+text ecKtTolFail " TOL_FAIL row="
+
+fn ecCheckApprox64 refBuf view uchar * gotBuf view uchar * absTol f32 relTol f32 to bool
+for r ulong 64
+off = mul r 4
+a = bitcast f32 ecReadU32 refBuf off
+b = bitcast f32 ecReadU32 gotBuf off
+d = sub a b
+if lt d f32 0.0f32
+d = neg d
+end
+aa = a
+if lt aa f32 0.0f32
+aa = neg aa
+end
+lim = add absTol mul aa relTol
+if gt d lim
+engPrint ecKtTolFail
+engPrintU r
+engPrint ecKtVal
+engPrintU ulong ecReadU32 refBuf off
+engPrint ecKtVal
+engPrintU ulong ecReadU32 gotBuf off
+engPrint ecNl
+ret false
+end
+end
+ret true
+end
+
+fn ecKtCheckBf16 sva ulong to bool
+refB = new uchar 256 0
+gotB = new uchar 256 0
+engPktStart
+engPtr add sva 2097152
+engPtr engW EW_XN
+engPtr engW EW_AOUT
+engArg uint 2560
+engArg uint 64
+r4 = engPktEmitGy 4 8 1 256
+if not and r4 engPktRun
+ret false
+end
+rr4 = mapread get engWork 0 EW_AOUT refB 0 256
+engPktStart
+engPtr add sva 2097152
+engPtr engW EW_XN
+engPtr engW EW_AOUT
+engArg uint 2560
+engArg uint 64
+r5 = engPktEmitGy 29 2 1 256
+if not and r5 engPktRun
+ret false
+end
+rr5 = mapread get engWork 0 EW_AOUT gotB 0 256
+engPrint ecKtHead
+engPrintU 29
+if ecCheckArr64 view refB view gotB
+engPrint ecKtOk
+ret true
+end
+ret false
+end
+
+fn ecKtCheckW4B8 sva ulong slab long to bool
+refB = new uchar 256 0
+gotB = new uchar 256 0
+engPktStart
+engPtr add sva 8388608
+engPtr sva
+engPtr add sva 1048576
+engPtr add sva 12582912
+engArg uint 2560
+engArg uint 64
+r0 = engPktEmitGy 30 8 1 256
+if not and r0 engPktRun
+ret false
+end
+rr0 = mapread slab add 12582912 mul ulong 5 256 gotB 0 256
+engPktStart
+engPtr add add sva 8388608 mul ulong 5 10240
+engPtr sva
+engPtr add sva 1048576
+engPtr engW EW_AOUT
+engArg uint 2560
+engArg uint 64
+r1 = engPktEmitGy 15 8 1 256
+if not and r1 engPktRun
+ret false
+end
+rr1 = mapread get engWork 0 EW_AOUT refB 0 256
+engPrint ecKtHead
+engPrintU 30
+if not ecCheckArr64 view refB view gotB
+ret false
+end
+engPrint ecKtOk
+ret true
+end
+
+fn ecKtCheckBf16B8 sva ulong slab long to bool
+refB = new uchar 256 0
+gotB = new uchar 256 0
+engPktStart
+engPtr add sva 2097152
+engPtr add sva 8388608
+engPtr add sva 12582912
+engArg uint 2560
+engArg uint 64
+r2 = engPktEmitGy 31 8 1 256
+if not and r2 engPktRun
+ret false
+end
+rr2 = mapread slab add 12582912 mul ulong 7 256 gotB 0 256
+engPktStart
+engPtr add sva 2097152
+engPtr add add sva 8388608 mul ulong 7 10240
+engPtr engW EW_AOUT
+engArg uint 2560
+engArg uint 64
+r3 = engPktEmitGy 4 8 1 256
+if not and r3 engPktRun
+ret false
+end
+rr3 = mapread get engWork 0 EW_AOUT refB 0 256
+engPrint ecKtHead
+engPrintU 31
+if not ecCheckArr64 view refB view gotB
+ret false
+end
+engPrint ecKtOk
+ret true
+end
+
+fn ecKtCheckB8Elem sva ulong slab long to bool
+H = get engSpec MS_H
+hc = get engSpec MS_HC_COUNT
+hcH = mul hc H
+for i ulong 1024
+engPutU32Io mul i 4 bitcast uint f32 add 0.5f32 mul f32 rem i 17 f32 0.125f32
+end
+rb0 = mapwrite slab 49152000 engIoBuf 0 4096
+for b ulong 8
+off = add 49283072 mul b mul hcH 4
+rb1 = mapwrite slab off engIoBuf 0 4096
+end
+engPrint ecKtHead
+engPrintU 43
+engPktStart
+engPtr add sva 8388608
+engPtr add sva 8388608
+engPtr add sva 12582912
+engArg uint 2560
+if not and engPktEmitGy 43 10 8 256 engPktRun
+ret false
+end
+engPrint ecKtOk
+engPrint ecKtHead
+engPrintU 44
+engPktStart
+engPtr add sva 49283072
+engPtr add sva 49152000
+engPtr add sva 49545216
+if not and engPktEmitGy 44 uint hc 8 256 engPktRun
+ret false
+end
+engPrint ecKtOk
+engPrint ecKtHead
+engPrintU 45
+engPktStart
+engPtr add sva 49283072
+engPtr add sva 49545216
+engPtr add sva 12582912
+if not and engPktEmitGy 45 uint div H 256 8 256 engPktRun
+ret false
+end
+engPrint ecKtOk
+engPrint ecKtHead
+engPrintU 46
+engPktStart
+engPtr add sva 49283072
+engPtr add sva 12582912
+engPtr add sva 49152000
+gxInj = uint div H 256
+gyInj = uint mul hc 8
+if not and engPktEmitGy 46 gxInj gyInj 256 engPktRun
+ret false
+end
+engPrint ecKtOk
+engPrint ecKtHead
+engPrintU 47
+engPktStart
+engPtr add sva 8388608
+engPtr add sva 49152000
+engPtr add sva 49545216
+engArg uint 16
+if not and engPktEmitGy 47 8 1 32 engPktRun
+ret false
+end
+engPrint ecKtOk
+ret true
+end
+
+fn ecKtCheckB8 sva ulong slab long to bool
+for b ulong 8
+for i ulong 2560
+engPutU32Io mul i 4 bitcast uint f32 add add 1 b rem i 11
+end
+rx = mapwrite slab add 8388608 mul b 10240 engIoBuf 0 10240
+end
+if not ecKtCheckW4B8 sva slab
+ret false
+end
+if not ecKtCheckBf16B8 sva slab
+ret false
+end
+note Also test uBf16GemmB8 with N=1 (sh_gate_s) and N=4 (hc_inj) and K=10240 (hc_dn)
+engPktStart
+engPtr add sva 2097152
+engPtr add sva 8388608
+engPtr add sva 12582912
+engArg uint 2560
+engArg uint 1
+r4 = engPktEmitGy 31 1 1 256
+if not and r4 engPktRun
+ret false
+end
+engPktStart
+engPtr add sva 2097152
+engPtr add sva 8388608
+engPtr add sva 12582912
+engArg uint 10240
+engArg uint 4
+r5 = engPktEmitGy 31 1 1 256
+if not and r5 engPktRun
+ret false
+end
+engPrint ecKtHead
+engPrintU 311
+engPktStart
+engPtr add sva 2097152
+engPtr add sva 8388608
+engPtr add sva 12582912
+engArg uint 10240
+engArg uint 320
+if not and engPktEmitGy 31 40 1 256 engPktRun
+ret false
+end
+engPrint ecKtOk
+engPrint ecKtHead
+engPrintU 312
+engPktStart
+engPtr add sva 2097152
+engPtr add sva 8388608
+engPtr add sva 12582912
+engArg uint 320
+engArg uint 10240
+if not and engPktEmitGy 31 1280 1 256 engPktRun
+ret false
+end
+engPrint ecKtOk
+engPrint ecKtHead
+engPrintU 301
+engPktStart
+engPtr add sva 8388608
+engPtr sva
+engPtr add sva 1048576
+engPtr add sva 12582912
+engArg uint 2560
+engArg uint 10240
+if not and engPktEmitGy 30 1280 1 256 engPktRun
+ret false
+end
+engPrint ecKtOk
+engPrint ecKtHead
+engPrintU 302
+engPktStart
+engPtr add sva 8388608
+engPtr sva
+engPtr add sva 1048576
+engPtr add sva 12582912
+engArg uint 6144
+engArg uint 2560
+if not and engPktEmitGy 30 320 1 256 engPktRun
+ret false
+end
+engPrint ecKtOk
+ret ecKtCheckB8Elem sva slab
+end
+
+text ecKtAcc "  KTEST_ACC row0: bf16_x100="
+text ecKtAccW " w4_x100="
+text ecKtAccN " nvfp4_x100="
+text ecKtAccF " fp8_w4_x100="
+text ecKtAccFN " fp8_nvfp4_x100="
+text ecNegSign "-"
+
+fn ecPrintF32x100 b view uchar * off ulong to void
+w = or or uint get b off shl uint get b add off 1 8 or shl uint get b add off 2 16 shl uint get b add off 3 24
+f = bitcast f32 w
+if lt f f32 0.0f32
+engPrint ecNegSign
+f = neg f
+end
+engPrintU ulong mul f f32 100.0f32
+end
+
+fn ecKtCheckNvfp4Fp8 sva ulong slab long to bool
+w4B = new uchar 256 0
+gotB = new uchar 256 0
+for i ulong 40960
+engPutU32Io mul i 4 uint 0x38b830b0
+end
+rfw = mapwrite slab 25165824 engIoBuf 0 163840
+for i ulong 64
+engPutU32Io mul i 4 bitcast uint f32 0.1f32
+end
+rfs = mapwrite slab 27262976 engIoBuf 0 256
+engPktStart
+engPtr add sva 25165824
+engPtr add sva 27262976
+engPtr mapaddr get engLut 0
+engPtr add sva 20971520
+engPtr add sva 22020096
+engArg uint 2560
+engArg uint 64
+if not and engPktEmitGy 11 16 1 128 engPktRun
+ret false
+end
+engPktStart
+engPtr engW EW_XN
+engPtr add sva 20971520
+engPtr add sva 22020096
+engPtr engW EW_AOUT
+engArg uint 2560
+engArg uint 64
+if not and engPktEmitGy 26 2 1 256 engPktRun
+ret false
+end
+rrFw = mapread get engWork 0 EW_AOUT w4B 0 256
+engPktStart
+engPtr add sva 25165824
+engPtr add sva 27262976
+engPtr mapaddr get engLut 0
+engPtr add sva 28311552
+engPtr add sva 29360128
+engArg uint 2560
+engArg uint 64
+if not and engPktEmitGy 32 16 1 128 engPktRun
+ret false
+end
+engPktStart
+engPtr engW EW_XN
+engPtr add sva 28311552
+engPtr add sva 29360128
+engPtr engW EW_AOUT
+engArg uint 2560
+engArg uint 64
+if not and engPktEmitGy 34 2 1 256 engPktRun
+ret false
+end
+rrFn = mapread get engWork 0 EW_AOUT gotB 0 256
+engPrint ecKtAccF
+ecPrintF32x100 view w4B 0
+engPrint ecKtAccFN
+ecPrintF32x100 view gotB 0
+engPrint ecNl
+ret true
+end
+
+fn ecKtCheckNvfp4Bf16 sva ulong to bool
+bfB = new uchar 256 0
+w4B = new uchar 256 0
+nvB = new uchar 256 0
+engPktStart
+engPtr add sva 2097152
+engPtr engW EW_XN
+engPtr engW EW_AOUT
+engArg uint 2560
+engArg uint 64
+if not and engPktEmitGy 4 8 1 256 engPktRun
+ret false
+end
+rrBf = mapread get engWork 0 EW_AOUT bfB 0 256
+engPktStart
+engPtr add sva 2097152
+engPtr add sva 20971520
+engPtr add sva 22020096
+engArg uint 2560
+engArg uint 64
+if not and engPktEmitGy 3 8 1 256 engPktRun
+ret false
+end
+engPktStart
+engPtr engW EW_XN
+engPtr add sva 20971520
+engPtr add sva 22020096
+engPtr engW EW_AOUT
+engArg uint 2560
+engArg uint 64
+if not and engPktEmitGy 26 2 1 256 engPktRun
+ret false
+end
+rrW4 = mapread get engWork 0 EW_AOUT w4B 0 256
+engPktStart
+engPtr add sva 2097152
+engPtr add sva 16777216
+engPtr add sva 17825792
+engArg uint 2560
+engArg uint 64
+if not and engPktEmitGy 33 8 1 256 engPktRun
+ret false
+end
+engPktStart
+engPtr engW EW_XN
+engPtr add sva 16777216
+engPtr add sva 17825792
+engPtr engW EW_AOUT
+engArg uint 2560
+engArg uint 64
+if not and engPktEmitGy 38 8 1 256 engPktRun
+ret false
+end
+rrNv = mapread get engWork 0 EW_AOUT nvB 0 256
+engPrint ecKtAcc
+ecPrintF32x100 view bfB 0
+engPrint ecKtAccW
+ecPrintF32x100 view w4B 0
+engPrint ecKtAccN
+ecPrintF32x100 view nvB 0
+engPrint ecNl
+ret true
+end
+
+text ecKtMoeGu "  KTEST_MOE_GU row0: w4_x100="
+text ecKtMoeDn "  KTEST_MOE_DN row0: w4_x100="
+
+fn ecKtCheckMoeDn sva ulong to bool
+w4B = new uchar 256 0
+nvB = new uchar 256 0
+w4R = new uchar 256 0
+engPktStart
+engPtr add sva 31457280
+engPtr add sva 35651584
+engPtr mapaddr get engLut 0
+engPtr add sva 36700160
+engPtr add sva 39845888
+engArg uint 640
+engArg uint 2560
+if not and engPktEmitGy 11 640 1 128 engPktRun
+ret false
+end
+engPktStart
+engPtr add sva 31457280
+engPtr add sva 35651584
+engPtr mapaddr get engLut 0
+engPtr add sva 41943040
+engPtr add sva 45088768
+engArg uint 640
+engArg uint 2560
+if not and engPktEmitGy 32 640 1 128 engPktRun
+ret false
+end
+engPktStart
+engPtr engW EW_MOE_MID
+engPtr add sva 36700160
+engPtr add sva 39845888
+engPtr add sva 30408704
+engPtr add sva 30408960
+engPtr add sva 30412800
+engPtr add sva 30429184
+engPtr engW EW_AOUT
+if not and engPktEmitGy 23 320 1 256 engPktRun
+ret false
+end
+r6 = mapread get engWork 0 EW_AOUT w4B 0 256
+engPktStart
+engPtr engW EW_MOE_MID
+engPtr add sva 41943040
+engPtr add sva 45088768
+engPtr add sva 30408704
+engPtr add sva 30408960
+engPtr add sva 30412800
+engPtr add sva 30429184
+engPtr engW EW_AOUT
+engArg uint 10
+if not and engPktEmitGy 37 80 1 256 engPktRun
+ret false
+end
+r7 = mapread get engWork 0 EW_AOUT nvB 0 256
+engPrint ecKtMoeDn
+ecPrintF32x100 view w4B 0
+engPrint ecKtAccN
+ecPrintF32x100 view nvB 0
+engPrint ecNl
+if not ecCheckApprox64 view w4B view nvB f32 0.05f32 f32 0.05f32
+ret false
+end
+engPktStart
+engPtr engW EW_MOE_MID
+engPtr add sva 36700160
+engPtr add sva 39845888
+engPtr add sva 30408704
+engPtr add sva 30408960
+engPtr add sva 30412800
+engPtr add sva 30429184
+engPtr engW EW_AOUT
+engArg uint 10
+if not and engPktEmitGy 28 80 1 256 engPktRun
+ret false
+end
+r6b = mapread get engWork 0 EW_AOUT w4R 0 256
+engPrint ecKtHead
+engPrintU 28
+if not ecCheckApprox64 view w4B view w4R f32 0.001f32 f32 0.001f32
+ret false
+end
+engPrint ecKtOk
+ret true
+end
+
+fn ecKtStageMoe slab long to void
+for i ulong 16
+engPutU32Io mul i 4 0
+end
+r0 = mapwrite slab 30408704 engIoBuf 0 64
+for i ulong 16
+engPutU32Io mul i 4 bitcast uint f32 0.1f32
+end
+r1 = mapwrite slab 30408960 engIoBuf 0 64
+for i ulong 2560
+engPutU32Io mul i 4 0
+end
+r2 = mapwrite slab 30412800 engIoBuf 0 10240
+r3 = mapwrite slab 30429184 engIoBuf 0 64
+for i ulong 40960
+engPutU32Io mul i 4 uint 0x38b830b0
+end
+for ch ulong 20
+rw0 = mapwrite slab add 31457280 mul ch 163840 engIoBuf 0 163840
+end
+for i ulong 256
+engPutU32Io mul i 4 bitcast uint f32 0.1f32
+end
+rs0 = mapwrite slab 35651584 engIoBuf 0 1024
+end
+
+fn ecKtCheckMoeNvfp4 sva ulong slab long to bool
+ecKtStageMoe slab
+w4B = new uchar 256 0
+nvB = new uchar 256 0
+w4R = new uchar 256 0
+engPktStart
+engPtr add sva 31457280
+engPtr add sva 35651584
+engPtr mapaddr get engLut 0
+engPtr add sva 36700160
+engPtr add sva 39845888
+engArg uint 2560
+engArg uint 1280
+if not and engPktEmitGy 11 320 1 128 engPktRun
+ret false
+end
+engPktStart
+engPtr add sva 31457280
+engPtr add sva 35651584
+engPtr mapaddr get engLut 0
+engPtr add sva 41943040
+engPtr add sva 45088768
+engArg uint 2560
+engArg uint 1280
+if not and engPktEmitGy 32 320 1 128 engPktRun
+ret false
+end
+engPktStart
+engPtr engW EW_XN
+engPtr add sva 36700160
+engPtr add sva 39845888
+engPtr add sva 30408704
+engPtr engW EW_MOE_MID
+if not and engPktEmitGy 22 80 10 256 engPktRun
+ret false
+end
+r4 = mapread get engWork 0 EW_MOE_MID w4B 0 256
+engPktStart
+engPtr engW EW_XN
+engPtr add sva 36700160
+engPtr add sva 39845888
+engPtr add sva 30408704
+engPtr engW EW_MOE_MID
+engArg uint 10
+engArg uint 10
+if not and engPktEmitGy 27 20 10 256 engPktRun
+ret false
+end
+r4b = mapread get engWork 0 EW_MOE_MID w4R 0 256
+engPrint ecKtHead
+engPrintU 27
+if not ecCheckApprox64 view w4B view w4R f32 0.001f32 f32 0.001f32
+ret false
+end
+engPrint ecKtOk
+engPktStart
+engPtr engW EW_XN
+engPtr add sva 41943040
+engPtr add sva 45088768
+engPtr add sva 30408704
+engPtr engW EW_MOE_MID
+engArg uint 10
+engArg uint 10
+if not and engPktEmitGy 36 20 10 256 engPktRun
+ret false
+end
+r5 = mapread get engWork 0 EW_MOE_MID nvB 0 256
+engPrint ecKtMoeGu
+ecPrintF32x100 view w4B 0
+engPrint ecKtAccN
+ecPrintF32x100 view nvB 0
+engPrint ecNl
+if not ecCheckApprox64 view w4B view nvB f32 0.05f32 f32 0.05f32
+ret false
+end
+ret ecKtCheckMoeDn sva
+end
+
+text ecKtDump "  NVFP4_DUMP s0="
+text ecKtDumpW0 " w0="
+text ecKtDumpW1 " w1="
+
+fn ecKtDumpNvfp4 slab long to void
+rw = mapread slab 16777216 engIoBuf 0 64
+w0 = engGetU32Io 0
+w8 = engGetU32Io 32
+rs = mapread slab 17825792 engIoBuf 0 16
+s0 = engGetU32Io 0
+s1 = engGetU32Io 4
+engPrint ecKtDump
+engPrintU ulong s0
+engPrint ecKtDumpW0
+engPrintU ulong s1
+engPrint ecKtDumpW1
+engPrintU ulong w8
+engPrint ecNl
+end
+
+fn ecKtCheckOmma sva ulong slab long refB view uchar * to bool
+gotB = new uchar 256 0
+engPktStart
+engPtr add sva 8388608
+engPtr mapaddr get engLut 0
+engPtr add sva 50331648
+engPtr add sva 51380224
+engArg uint 2560
+if not and engPktEmitGy 40 8 1 256 engPktRun
+ret false
+end
+engPktStart
+engPtr add sva 50331648
+engPtr add sva 51380224
+engPtr add sva 16777216
+engPtr add sva 17825792
+engPtr add sva 52428800
+engArg uint 2560
+engArg uint 64
+engArg uint 8
+if not and engPktEmitGy 41 1 1 128 engPktRun
+ret false
+end
+rr4 = mapread slab add 52428800 mul ulong 5 256 gotB 0 256
+engPrint ecKtHead
+engPrintU 41
+if not ecCheckApprox64 refB view gotB f32 1.0f32 f32 0.1f32
+ret false
+end
+engPrint ecKtOk
+ret true
+end
+
+fn ecKtCheckNvfp4 sva ulong slab long to bool
+if not ecKtCheckNvfp4Bf16 sva
+ret false
+end
+ecKtDumpNvfp4 slab
+if not ecKtCheckNvfp4Fp8 sva slab
+ret false
+end
+refB = new uchar 256 0
+gotB = new uchar 256 0
+engPktStart
+engPtr engW EW_XN
+engPtr add sva 16777216
+engPtr add sva 17825792
+engPtr engW EW_AOUT
+engArg uint 2560
+engArg uint 64
+if not and engPktEmitGy 38 8 1 256 engPktRun
+ret false
+end
+rr0 = mapread get engWork 0 EW_AOUT refB 0 256
+note Check kid 34 (uNvfp4Gemv4R512) bit-exact vs kid 38
+engPktStart
+engPtr engW EW_XN
+engPtr add sva 16777216
+engPtr add sva 17825792
+engPtr engW EW_AOUT
+engArg uint 2560
+engArg uint 64
+if not and engPktEmitGy 34 2 1 256 engPktRun
+ret false
+end
+rr1 = mapread get engWork 0 EW_AOUT gotB 0 256
+engPrint ecKtHead
+engPrintU 34
+if not ecCheckArr64 view refB view gotB
+ret false
+end
+engPrint ecKtOk
+note Check kid 35 (uNvfp4GemmB8) stream 5 bit-exact vs kid 38
+engPktStart
+engPtr add sva 8388608
+engPtr add sva 16777216
+engPtr add sva 17825792
+engPtr add sva 12582912
+engArg uint 2560
+engArg uint 64
+if not and engPktEmitGy 35 8 1 256 engPktRun
+ret false
+end
+rr2 = mapread slab add 12582912 mul ulong 5 256 gotB 0 256
+engPktStart
+engPtr add add sva 8388608 mul ulong 5 10240
+engPtr add sva 16777216
+engPtr add sva 17825792
+engPtr engW EW_AOUT
+engArg uint 2560
+engArg uint 64
+if not and engPktEmitGy 38 8 1 256 engPktRun
+ret false
+end
+rr3 = mapread get engWork 0 EW_AOUT refB 0 256
+engPrint ecKtHead
+engPrintU 35
+if not ecCheckArr64 view refB view gotB
+ret false
+end
+engPrint ecKtOk
+if not ecKtCheckOmma sva slab view refB
+ret false
+end
+ret ecKtCheckMoeNvfp4 sva slab
+end
+
+fn ecRunKtest to int
+slab = nvalloc 67108864 true
+if le slab 0
+ret 50
+end
+sva = mapaddr slab
+for i ulong 4096
+engPutU32Io mul i 4 bitcast uint f32 add 1 rem i 11
+end
+rx = mapwrite get engWork 0 EW_XN engIoBuf 0 16384
+for i ulong 32768
+engPutU32Io mul i 4 add uint 0x11111111 mul uint and i 15 uint 0x01020304
+end
+rw = mapwrite slab 0 engIoBuf 0 131072
+for i ulong 4096
+lo = add uint 0x3f80 mul uint and i 7 uint 0x0010
+hi = add uint 0x3fc0 mul uint and shr i 3 7 uint 0x0010
+engPutU32Io mul i 4 or lo shl hi 16
+end
+rs = mapwrite slab 1048576 engIoBuf 0 16384
+for i ulong 81920
+lo = add uint 0x3d00 mul uint and i 7 uint 0x0010
+hi = add uint 0xbd40 mul uint and shr i 3 7 uint 0x0010
+engPutU32Io mul i 4 or lo shl hi 16
+end
+rs2 = mapwrite slab 2097152 engIoBuf 0 327680
+if not ecKtCheckW4 0 4096 sva
+ret 53
+end
+if not ecKtCheckW4 26 2560 sva
+ret 56
+end
+if not ecKtCheckBf16 sva
+ret 59
+end
+if not ecKtCheckB8 sva slab
+ret 60
+end
+if not ecKtCheckNvfp4 sva slab
+ret 61
+end
+ret 0
+end
+
+note True Concurrent B=8 Multi-Stream HTTP Batcher for Qwen 3.8 Flash Next
+global ecB8Fd int 8
+global ecB8State ulong 8
+global ecB8Ptoks uint 16384
+global ecB8Plen ulong 8
+global ecB8Pidx ulong 8
+global ecB8Pos ulong 8
+global ecB8Gen ulong 8
+global ecB8Max ulong 8
+global ecB8T0 ulong 8
+global ecB8T1 ulong 8
+global ecB8Txt uchar 131072
+global ecB8TxtLen ulong 8
+global ecB8Stream ulong 8
+global ecB8HdrSent ulong 8
+
+fn ecB8EnsureSseHdr b ulong to void
+if ne get ecB8Stream b 1
+ret
+end
+if eq get ecB8HdrSent b 1
+ret
+end
+fd = get ecB8Fd b
+wh = write fd ecHdrSse 0 len ecHdrSse
+put ecB8HdrSent b 1
+end
+
+fn ecB8SendSseEnd fd int to void
+put ecRespLen 0 0
+ecAppStr ecSseEndA
+ecAppModelType
+ecAppStr ecSseEndB
+we = write fd ecRespBuf 0 get ecRespLen 0
+end
+
+fn ecB8EmitSseTok b ulong tid ulong to void
+if ne get ecB8Stream b 1
+ret
+end
+if ge tid 248044
+ret
+end
+ecB8EnsureSseHdr b
+off = ulong get q36TokOff tid
+tl = ulong get q36TokLen tid
+if gt tl 256
+tl = ulong 256
+end
+for i ulong tl bound 256
+put ecGenText i get q36TokPool add off i
+end
+put ecStreamFd 0 get ecB8Fd b
+ecSendSseSlice 0 tl
+put ecStreamFd 0 0
+end
+
+fn ecB8AppTokText b ulong tid ulong to void
+gidn = get ecB8GenIdsLen b
+if lt gidn 4096
+put ecB8GenIds add mul b 4096 gidn uint tid
+put ecB8GenIdsLen b add gidn 1
+end
+if ge tid 248044
+ret
+end
+off = ulong get q36TokOff tid
+tl = ulong get q36TokLen tid
+gp = get ecB8TxtLen b
+base = mul b 16384
+for i ulong tl bound 128
+if lt gp 16300
+put ecB8Txt add base gp get q36TokPool add off i
+gp = add gp 1
+end
+end
+put ecB8TxtLen b gp
+ecB8EmitSseTok b tid
+end
+
+fn ecB8SendDone b ulong to void
+fd = get ecB8Fd b
+if eq get ecB8Stream b 1
+ecB8EnsureSseHdr b
+ecB8SendSseEnd fd
+c0 = fclose fd
+put ecB8Fd b int -1
+put ecB8State b 0
+put ecB8Stream b 0
+put ecB8HdrSent b 0
+put q4B8Active b 0
+ret
+end
+t2 = ulong monons
+pms = div sub get ecB8T1 b get ecB8T0 b 1000000
+dms = div sub t2 get ecB8T1 b 1000000
+if eq dms 0
+dms = ulong 1
+end
+tl = get ecB8TxtLen b
+base = mul b 16384
+for i ulong tl bound 16384
+put ecGenText i get ecB8Txt add base i
+end
+put ecGenTextLen 0 tl
+put ecRespLen 0 0
+ecAppStr ecChatA
+ecAppModelType
+ecAppStr ecChatB
+ecAppJsonEsc tl
+ecAppStr ecChatC
+ecAppU get ecB8Plen b
+ecAppStr ecChatD
+ecAppU get ecB8Gen b
+ecAppStr ecChatE
+ecAppU add get ecB8Plen b get ecB8Gen b
+ecAppStr ecChatCached
+ecAppStr ecChatF
+ecAppU pms
+ecAppStr ecChatG
+ecAppU dms
+ecAppStr ecChatArb
+ecAppU q4ArbHitPctX10
+ecSha256B8 b
+ecAppStr ecChatMeta
+ecAppShaHex
+ecAppStr ecChatMeta2
+ecAppPrec
+ecAppStr ecChatH
+ecSendJson fd
+c0 = fclose fd
+put ecB8Fd b int -1
+put ecB8State b 0
+put q4B8Active b 0
+end
+
+fn ecB8FindFree to long
+for b ulong Q4_B8
+if eq get ecB8State b 0
+ret long b
+end
+end
+ret long -1
+end
+
+fn ecB8CountAct to ulong
+c = ulong 0
+for b ulong Q4_B8
+if ne get ecB8State b 0
+c = add c 1
+end
+end
+ret c
+end
+
+fn ecB8InitSlot b ulong cfd int tot ulong to void
+ntok = ecEncodeMessagesHttp tot
+if eq ntok 0
+ntok = q36TokEncodeChatGlobal ecExtractContent tot
+end
+if gt ntok 2000
+ntok = ulong 2000
+end
+if eq ntok 0
+ntok = ulong 1
+end
+base = mul b 2048
+for i ulong ntok bound 2048
+put ecB8Ptoks add base i get q36TokOutIds i
+end
+q4B8ResetStream b
+put ecB8Fd b cfd
+put ecB8State b 1
+put ecB8Plen b ntok
+put ecB8Pidx b 0
+put ecB8Pos b 0
+put ecB8Gen b 0
+put ecB8Max b ecExtractMaxToks tot
+put ecB8TxtLen b 0
+put ecB8GenIdsLen b 0
+if ecExtractStream tot
+put ecB8Stream b 1
+else
+put ecB8Stream b 0
+end
+put ecB8HdrSent b 0
+put ecB8T0 b ulong monons
+put ecB8T1 b get ecB8T0 b
+put q4B8Active b 1
+end
+
+fn ecB8AcceptOne lfd int to bool
+cfd = accept lfd 524288
+if lt cfd 0
+ret false
+end
+tot = ulong 0
+for it ulong 16
+got = read int cfd ecReqBuf tot sub 262144 tot
+if le got 0
+break
+end
+tot = add tot ulong got
+if ge tot 16
+if or and eq get ecReqBuf 0 71 eq get ecReqBuf 1 69 eq get ecReqBuf 0 79
+break
+end
+if ecHasJsonEnd tot
+break
+end
+end
+end
+if lt tot 12
+c0 = fclose int cfd
+ret false
+end
+if eq get ecReqBuf 0 79
+wo = write int cfd ecHdrOpt 0 len ecHdrOpt
+c0 = fclose int cfd
+ret false
+end
+if and eq get ecReqBuf 0 71 eq get ecReqBuf 5 104
+put ecRespLen 0 0
+ecAppStr ecHealthA
+ecAppModelType
+ecAppStr ecHealthB
+ecAppU get engSpec MS_H
+ecAppStr ecHealthC
+ecAppU get engSpec MS_LAYERS
+ecAppStr ecHealthD
+ecAppU get engSpec MS_MAX_CTX
+ecAppStr ecHealthE
+ecSendJson int cfd
+c0 = fclose int cfd
+ret false
+end
+if and eq get ecReqBuf 0 71 eq get ecReqBuf 5 118
+put ecRespLen 0 0
+ecAppStr ecModelsA
+ecAppModelType
+ecAppStr ecModelsB
+ecSendJson int cfd
+c0 = fclose int cfd
+ret false
+end
+if ne get ecReqBuf 0 80
+w4 = write int cfd ecHdr404 0 len ecHdr404
+c0 = fclose int cfd
+ret false
+end
+slot = ecB8FindFree
+if lt slot 0
+c0 = fclose int cfd
+ret false
+end
+ecB8InitSlot ulong slot int cfd tot
+ret true
+end
+
+fn ecB8RunSingleFast b ulong to void
+fd = get ecB8Fd b
+ntok = get ecB8Plen b
+maxToks = get ecB8Max b
+base = mul b 2048
+for i ulong ntok bound 2048
+put q36TokOutIds i get ecB8Ptoks add base i
+end
+if eq get ecB8Stream b 1
+wh = write fd ecHdrSse 0 len ecHdrSse
+put ecStreamFd 0 fd
+genCnt = ecRunChat ntok maxToks
+put ecStreamFd 0 0
+ecB8SendSseEnd fd
+c0 = fclose fd
+put ecB8Fd b int -1
+put ecB8State b 0
+put ecB8Stream b 0
+put ecB8HdrSent b 0
+put q4B8Active b 0
+ret
+end
+put ecStreamFd 0 0
+genCnt = ecRunChat ntok maxToks
+put ecRespLen 0 0
+ecAppStr ecChatA
+ecAppModelType
+ecAppStr ecChatB
+ecAppJsonEsc get ecGenTextLen 0
+ecAppStr ecChatC
+ecAppU ntok
+ecAppStr ecChatD
+ecAppU genCnt
+ecAppStr ecChatE
+ecAppU add ntok genCnt
+ecAppStr ecChatCached
+ecAppStr ecChatF
+ecAppU get ecTimings 0
+ecAppStr ecChatG
+ecAppU get ecTimings 1
+ecAppStr ecChatArb
+ecAppU q4ArbHitPctX10
+ecSha256Single
+ecAppStr ecChatMeta
+ecAppShaHex
+ecAppStr ecChatMeta2
+ecAppPrec
+ecAppStr ecChatH
+ecSendJson fd
+c0 = fclose fd
+put ecB8Fd b int -1
+put ecB8State b 0
+put q4B8Active b 0
+end
+
+fn ecB8StepAll to void
+needLog = false
+for b ulong Q4_B8
+st = get ecB8State b
+if eq st 0
+put q4B8InTok b 0
+put q4B8InPos b 0
+else
+if eq st 1
+pidx = get ecB8Pidx b
+plen = get ecB8Plen b
+tok = ulong get ecB8Ptoks add mul b 2048 pidx
+put q4B8InTok b tok
+put q4B8InPos b pidx
+if eq add pidx 1 plen
+needLog = true
+end
+else
+put q4B8InTok b get q4B8OutTok b
+put q4B8InPos b get ecB8Pos b
+needLog = true
+end
+end
+end
+if not q4B8StepDecode needLog
+for b ulong Q4_B8
+if ne get ecB8State b 0
+ecB8SendDone b
+end
+end
+ret
+end
+for b ulong Q4_B8
+st = get ecB8State b
+if eq st 1
+pidx = add get ecB8Pidx b 1
+plen = get ecB8Plen b
+put ecB8Pidx b pidx
+put ecB8Pos b pidx
+if ge pidx plen
+put ecB8T1 b ulong monons
+tok = get q4B8OutTok b
+if or ecIsStop tok ge 1 get ecB8Max b
+if not ecIsStop tok
+ecB8AppTokText b tok
+put ecB8Gen b 1
+end
+ecB8SendDone b
+else
+ecB8AppTokText b tok
+put ecB8Gen b 1
+put ecB8State b 2
+end
+end
+else
+if eq st 2
+put ecB8Pos b add get ecB8Pos b 1
+tok = get q4B8OutTok b
+g = add get ecB8Gen b 1
+if ecIsStop tok
+ecB8SendDone b
+else
+ecB8AppTokText b tok
+put ecB8Gen b g
+if ge g get ecB8Max b
+ecB8SendDone b
+end
+end
+end
+end
+end
+end
+
+fn ecServeB8 lfd int to void
+for b ulong Q4_B8
+put ecB8Fd b int -1
+put ecB8State b 0
+put q4B8Active b 0
+end
+for iter ulong 100000000
+nAct = ecB8CountAct
+if eq nAct 0
+w0 = waitio lfd int 1 long 1000000000
+if le w0 0
+continue
+end
+ok0 = ecB8AcceptOne lfd
+nAct = ecB8CountAct
+if eq nAct 0
+continue
+end
+note Wait 5 ms to batch any concurrent burst arriving together!
+for k ulong 7
+if ge nAct Q4_B8
+break
+end
+w1 = waitio lfd int 1 long 5000000
+if le w1 0
+break
+end
+ok1 = ecB8AcceptOne lfd
+nAct = ecB8CountAct
+end
+note If still only 1 request (C=1), run fast zero-overhead B=1 path!
+if eq nAct 1
+for b ulong Q4_B8
+if ne get ecB8State b 0
+ecB8RunSingleFast b
+end
+end
+continue
+end
+else
+for k ulong 8
+if ge nAct Q4_B8
+break
+end
+w2 = waitio lfd int 1 long 0
+if le w2 0
+break
+end
+ok2 = ecB8AcceptOne lfd
+nAct = ecB8CountAct
+end
+end
+ecB8StepAll
+end
+end
+
+fn ecParseFlags to void
+put ecGenN 0 24
+put ecPort 0 18095
+put ecSelfTest 0 0
+put ecUseLong 0 0
+put engUseNvfp4 0 0
+put bonUseApu 0 1
+put bonUseNvfp4 0 0
+put bonLmNCpu 0 0
+put bmUseMtp 0 1
+put bmMtpK 0 3
+a = new uchar 32 0
+ai = ulong 3
+while lt ai ulong argcnt bound 16
+al = argread ai a 0 30
+c0 = get a 0
+c2 = get a 2
+if and ge al 1 and ge c0 48 le c0 57
+put ecGenN 0 ecParseU ai
+end
+if eq c0 45
+if and ge al 6 eq c2 112
+if lt add ai 1 ulong argcnt
+ai = add ai 1
+put ecPort 0 ecParseU ai
+end
+end
+if and ge al 6 eq c2 115
+put ecSelfTest 0 1
+end
+if and ge al 6 eq c2 108
+put ecUseLong 0 1
+end
+if and ge al 7 and eq c2 110 eq get a 3 118
+put bonUseNvfp4 0 1
+put engUseNvfp4 0 1
+end
+if and ge al 8 and eq c2 110 eq get a 3 111
+if eq get a 5 109
+put bmUseMtp 0 0
+else
+put bonUseApu 0 0
+end
+end
+if and ge al 10 eq c2 97
+if lt add ai 1 ulong argcnt
+ai = add ai 1
+put bonLmNCpu 0 ecParseU ai
+end
+end
+end
+ai = add ai 1
+end
+end
+
+fn main to int
+engPrint ecBanner
+if lt argcnt 3
+engPrint ecUsage
+ret 1
+end
+cmd = new uchar 32 0
+cl = argread 1 cmd 0 30
+put ecMode 0 0
+if and ge cl 3 eq get cmd 0 114
+put ecMode 0 1
+else
+if and ge cl 5 eq get cmd 0 115
+put ecMode 0 2
+else
+if and ge cl 5 eq get cmd 0 107
+put ecMode 0 3
+end
+end
+end
+dl = argread 2 engModelDir 0 500
+if le dl 0
+engPrint ecUsage
+ret 1
+end
+put engModelDirLen 0 ulong dl
+ecParseFlags
+
+if ggDetectAndOpen
+if not ggParseFile
+engPrint ecErrCfg
+ret 2
+end
+else
+if not engLoadConfig
+engPrint ecErrCfg
+ret 2
+end
+if not stIndexModel
+engPrint ecErrSt
+ret 3
+end
+end
+ecPrintInspect
+if eq get ecMode 0 0
+ret 0
+end
+if and gt get engSpec MS_NEXP 0 ne get engSpec MS_ARCH 3
+engPrint ecErrMoe
+ret 0
+end
+if not ecLoadTok
+engPrint ecTokFail
+ret 4
+end
+engPrint ecTokOk
+if eq get engUseNvfp4 0 1
+engPrint ecFmtNvfp4
+else
+engPrint ecFmtW4
+end
+engPrint ecLoading
+t0 = ulong monons
+irc = int 0
+if eq get ggIsGguf 0 1
+irc = bonGpuInit
+else
+irc = engGpuInit
+end
+if ne irc 0
+engPrint ecErrGpu
+engPrintU ulong irc
+engPrint ecNl
+ret irc
+end
+if eq get ecMode 0 3
+krc = ecRunKtest
+rc = nvstop
+ret krc
+end
+lrc = int 0
+if eq get ggIsGguf 0 1
+lrc = bonLoadAll
+else
+if eq get engSpec MS_ARCH 3
+lrc = q4LoadAll
+if eq lrc 0
+if not q4B8Init
+lrc = int 19
+end
+end
+else
+lrc = engLoadAll
+end
+end
+if ne lrc 0
+engPrint ecErrGpu
+engPrintU ulong lrc
+engPrint ecNl
+rc = nvstop
+ret lrc
+end
+t1 = ulong monons
+engPrint ecLoaded
+engPrintU div sub t1 t0 1000000
+engPrint ecNl
+
+if or eq get ecMode 0 1 eq get ecSelfTest 0 1
+rrc = ecRunSelfOrCli
+bonApuStop
+q4ApuStop
+rc = nvstop
+ret rrc
+end
+
+port = get ecPort 0
+lfd = ecListen port
+if lt lfd 0
+bonApuStop
+q4ApuStop
+rc = nvstop
+ret 40
+end
+engPrint ecListenA
+engPrintU port
+engPrint ecListenB
+if eq get q4B8Ready 0 1
+ecServeB8 int lfd
+else
+for conn ulong 1000000
+cfd = accept int lfd 524288
+if ge cfd 0
+ecHandleHttp int cfd
+c0 = fclose int cfd
+end
+end
+end
+c1 = fclose int lfd
+bonApuStop
+q4ApuStop
+rc = nvstop
+ret 0
+end

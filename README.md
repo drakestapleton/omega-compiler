@@ -402,7 +402,7 @@ sh seed/build-hosts.sh
 | [docs/PROMPT-KIT.md](docs/PROMPT-KIT.md) | Concise coding-agent guide and idioms |
 | [drakestapleton/omega-mv](https://github.com/drakestapleton/omega-mv) | Full Sovereign Intelligence monorepo, GPU stack, proofs, and immutable evidence |
 
-Seeded from `drakestapleton/omega-mv` tag `v2.0.0` (commit `0000000000000000000000000000000000000000`). Historical pin tables under `seed/challenge/expected*.txt` retain the original monorepo digests for reference. GitHub Release `SHA256SUMS.txt` provides checksums for the four compressed release archives (`omega-compiler-2.0.0-linux-aarch64.tar.gz`, `omega-compiler-2.0.0-linux-x86_64.tar.gz`, `omega-compiler-2.0.0-macos-arm64.tar.gz`, and `omega-seed-2.0.0.tar.gz`); because this standalone distribution normalizes source SPDX headers to `MIT`, the emitted MIT compiler binaries carry their own digests in `seed/out/{omc,omc-macos,omc-x86_64}.sha256` rather than the monorepo reference digests listed above.
+Seeded from `drakestapleton/omega-mv` tag `v2.0.0` (commit `c90f8eac2df00f2c062171a42ac50b257b83cb7f`). Historical pin tables under `seed/challenge/expected*.txt` retain the original monorepo digests for reference. GitHub Release `SHA256SUMS.txt` provides checksums for the four compressed release archives (`omega-compiler-2.0.0-linux-aarch64.tar.gz`, `omega-compiler-2.0.0-linux-x86_64.tar.gz`, `omega-compiler-2.0.0-macos-arm64.tar.gz`, and `omega-seed-2.0.0.tar.gz`); because this standalone distribution normalizes source SPDX headers to `MIT`, the emitted MIT compiler binaries carry their own digests in `seed/out/{omc,omc-macos,omc-x86_64}.sha256` rather than the monorepo reference digests listed above.
 
 ## License
 

@@ -1,0 +1,2415 @@
+om2
+note SPDX-License-Identifier: MIT
+note Copyright (c) 2026 Drake Stapleton <drake@aienos.com>
+note bridge/shlib/shlib.om: writes an AArch64 Linux shared library (ELF64 ET_DYN) from a table and the native
+note object omc emits for an OM-2 unit with `export fn` entries, and a probe executable that loads it through the
+note system's dynamic loader and calls it. No C compiler, assembler or linker is involved.
+note Build: seed/out/omc < bridge/shlib/shlib.om > shlib
+note   shlib lib TABLE OBJECT OUT   the library: DT_SONAME from TABLE, one global function symbol per export row
+note   shlib call TABLE OUT         the probe: an executable that needs the TABLE's SONAME (searched next to the
+note                                probe, DT_RUNPATH $ORIGIN, bound at load), makes each call row's call in order
+note                                and exits 0 when every result matches, 1+k (100 for k >= 99) when call k does
+note                                not, 250 when x19..x27, x29, d8..d15 or the stack pointer did not come back
+note                                unchanged
+note OBJECT is omc's output for the line "object" followed by the unit (OMOBJ001, spec/omegese-modules.md).
+note TABLE: one row per line, fields separated by one tab; an empty line or one starting with # is skipped.
+note   soname NAME               the library's DT_SONAME (exactly one row)
+note   needed NAME               a DT_NEEDED entry: a library the dynamic linker loads first (any number, in order)
+note   runpath PATH              the library's DT_RUNPATH, where its needed libraries are searched (at most one;
+note                             $ORIGIN is the library's own directory)
+note   state NAME BYTES          a zero-filled writable region of BYTES bytes (1..4294967296), 64-byte aligned,
+note                             in the library's data segment (one copy per process); a state row comes before
+note                             every row that names it
+note   lock STATE LOCK UNLOCK    every frame export (below) calls the C function LOCK with STATE's address first
+note                             and UNLOCK with it on both its return and its trap path (at most one row; LOCK
+note                             and UNLOCK, pthread_mutex_lock and pthread_mutex_unlock for example, are imports
+note                             of the library); LOCK answering nonzero returns TRAP without running the body
+note   import NAME MAP...        how the C arguments of the object's import NAME are made from omc's parameter
+note                             slots: up to 8 tokens sK (slot K) or sK+N (slot K plus the byte offset N); without
+note                             a row, C argument k is slot k
+note   export NAME TRAP          NAME, an `export fn` of the object, becomes a global function symbol; a trap
+note                             inside it returns TRAP (0..4294967295) to the C caller
+note   export NAME TRAP frame STATE...   the same, as a frame export: omc's first parameter is a sized view or
+note                             edit of ulong (count 1..9 + states) holding the C argument registers x0..x7 as
+note                             they came (fr 0..7), then the address of every state row in table order (fr 8
+note                             on), then the address of the caller's stack arguments (fr 8 + states: AAPCS64
+note                             argument 9 on, 8 bytes each, a narrow one in its low bytes with the rest
+note                             unspecified); each further parameter, one per STATE named (at most 5), is a sized
+note                             view or edit that the wrapper points at that state, at most its size
+note   call NAME EXPECT ARG...   the probe calls NAME with up to 10 arguments (a decimal 64-bit value, buf for
+note                             a pointer to one writable buffer, every byte 0xA5 at load and shared by every
+note                             call, so a later call reads what an earlier one wrote, buf+N for the pointer
+note                             N bytes into it, or bufword for the u64 that buffer holds at offset 0;
+note                             arguments 9 and 10 go on the stack, as AAPCS64
+note                             passes them) and compares the low 32 bits of the result with EXPECT (any:
+note                             not compared, for an address)
+note   bufeq OFF VALUE           the probe compares the u64 the buffer holds at byte offset OFF with VALUE, all
+note                             64 bits, after the rows before it (at least one call row)
+note   bufset OFF VALUE          the probe stores the u64 VALUE at byte offset OFF of the buffer, after the rows
+note                             before it (at least one call row), so a later call reads it
+note   reteq OFF VALUE           the probe compares the u64 at byte OFF from the address the last call returned
+note                             with VALUE (at least one call row before it)
+note The buffer reaches 4096 bytes past the largest offset buf+N, bufeq or bufset names.
+note From the C calling convention (AAPCS64) to omc's function ABI, per export: each C argument register is one
+note omc parameter slot, in order (a scalar or a sized array: one slot; an unsized view or edit: a pointer slot
+note then a ulong count slot). Narrow integer arguments are sign- or zero-extended as omc expects. x7 points at a
+note per-call context on the caller's stack whose byte offset 16 ([x7, #16]) holds the trap entry; x19..x30 and d8..d15 are saved
+note there and restored on both the return and the trap path. The result is returned in x0.
+note Imports (an `extern fn` of the object): each becomes an undefined global function symbol bound at load
+note through a GOT slot (R_AARCH64_GLOB_DAT), and omc's BL to it goes to a veneer in .text that saves x7 and x30
+note (omc's context and return; C may change x7), makes the C arguments (the import row), calls through the
+note GOT, extends a narrow result as omc expects (C leaves the upper bits undefined) and returns. omc saves its
+note own live registers around the BL. An import's stack need counts as 0: the C callee runs on the caller's
+note stack below omc's frames, as any C call does.
+note Refused (exit 1, nothing written), each with its own message: an object that is not an OMOBJ001 version 1
+note AArch64 object (header, trailing bytes, records, padding, names); an import with an address or a stack
+note need; a function address
+note outside the code, unaligned or out of order, or an export's inside the entry slots; an entry slot that does not branch to
+note its function; a BL with no call record or two; a call record whose offset, source or cost does not fit its
+note BL, or whose destination is not the BL's target (an import's BL is the unlinked word 0x94000000); a
+note base-register use of x7 other than the trap-entry load
+note [x7, #16] (a pattern check over the load/store group); a stack need above the 2^48-byte address space or a
+note call cycle; a float scalar parameter or result (omc passes them in x registers, C in v registers); more than 6
+note parameter slots; a table export that is not an export of the object; a repeated or malformed name; a
+note malformed row or number; no soname or no export; a call of a name that is no export of the table; an
+note import row naming no import of the object, or a slot past the import's slots; a frame export whose
+note parameters do not match its row; a lock with an export that is not a frame export.
+note Exit 0 written, 1 refused, 2 usage, 3 a file unreadable or unwritable or memory refused.
+note Every buffer is a run-time pool sized from its input. The wrappers, entry slots and probe reach their
+note targets with ADR and LDR literal (1 MiB) and B and BL (128 MiB) because each is one word, the data segment
+note with ADRP (4 GiB); an output past their reach is refused (e_reach), never truncated. That is a choice of
+note instruction forms, not a machine limit: a larger output needs longer sequences and veneers for far branches.
+note A frame export's frame (72 + 8 per state bytes, 16-aligned) is reached with 12-bit immediates, and so is the
+note caller's stack 192 bytes above it (e_reach when frame + 192 passes 4080).
+global ib uchar *
+global eb uchar *
+global ds uchar *
+global ex ulong *
+global cl ulong *
+global cd ulong *
+global fr ulong *
+global ck ulong *
+global st ulong *
+global im ulong *
+global mp ulong *
+global nd ulong *
+global ag uchar 4096
+global fo ulong 16
+global fl ulong 16
+global nv ulong 64
+global ly ulong 32
+note nv: 0 table end (object start), 1 object end, 2 dynstr length, 3 exports, 4 calls, 5 soname offset in ib,
+note 6 soname length, 7 functions, 8 code end, 9 fields in the current row, 10 output length, 13 soname in
+note dynstr, 14 runpath in dynstr, 15 section header offset, 16 address minus offset of the current section,
+note 17 object call records, 18 a stack need changed in this pass, 19 the previous function address,
+note 20 and 21 the slot and extension counts of exts, 22 the object's exported functions, 23 states, 24 import
+note symbols, 25 import rows, 26 needed rows, 27 the runpath's offset in ib plus 1 (0 none), 28 its length,
+note 29 the lock state plus 1 (0 none), 30 and 31 the LOCK name in ib, 32 and 33 the UNLOCK name, 34 and 35
+note their import symbols, 36 the state area's size, 37 .dynamic bytes, 38 the shared return's bytes
+note ck, per object call record (4): source function, destination function, stack cost, instruction offset
+note SMAX: the most stack a call may need, the AArch64 Linux user address space (48-bit virtual addresses,
+note 2^48 bytes): no stack can be larger. Every settled need and cost is at most SMAX, so need + cost stays
+note below 2^64; the probe's page count (at most 2^36) takes MOVZ and two MOVKs.
+const SMAX ulong 281474976710656
+note ex, per export (EXW): 0 name offset in ib, 1 name length, 2 trap value, 3 function index, 4 dynstr offset,
+note 5 wrapper offset in .text, 6 wrapper bytes, 7 extensions, 8 1 for a frame export, 9 its states, 10..14
+note those states, 15 its frame bytes
+const EXW ulong 16
+note st, per state (4): 0 name offset in ib, 1 name length, 2 bytes, 3 offset in the state area
+note im, per import symbol (8): 0 name offset in ib, 1 name length, 2 dynstr offset, 3 object function (the
+note function count when only the lock calls it), 4 import row (the row count when none), 5 veneer offset in
+note .text, 6 veneer bytes
+note mp, per import row (20): 0 name offset in ib, 1 name length, 2 tokens, 3..10 their slots, 11..18 their
+note offsets, 19 1 once an import uses the row
+note nd, per needed row (3): 0 name offset in ib, 1 name length, 2 dynstr offset
+note cl, per call row (CLW): 0 name offset, 1 name length, 2 expect, 3 arguments, 4..13 values, 14..23 1 for buf,
+note 2 for bufword, 24 1 for a bufeq row (its offset in 4, its value in 5; its name the call row's before it)
+const CLW ulong 25
+note cd, per call: the dynstr offset of its name
+note fr, per object function (8): 0 flags, 1 address, 2 result type, 3 parameters, 4 parameter records offset
+note in ib, 5 name offset in ib, 6 name length
+text m_lib "lib"
+text m_call "call"
+text k_son "soname"
+text k_exp "export"
+text k_call "call"
+text k_buf "buf"
+text k_bufw "bufword"
+text k_bufeq "bufeq"
+text k_bufp "buf+"
+text k_bufset "bufset"
+text k_reteq "reteq"
+text k_any "any"
+text k_need "needed"
+text k_rpath "runpath"
+text k_state "state"
+text k_lock "lock"
+text k_imp "import"
+text k_frame "frame"
+text k_obj "OMOBJ001"
+text t_interp "/lib/ld-linux-aarch64.so.1"
+text t_origin "$ORIGIN"
+note the section names, each space written as a zero: .hash 1, .dynsym 7, .dynstr 15, .text 23, .dynamic 29,
+note .rela.dyn 38, .got 48, .bss 53, .shstrtab 58
+text t_shs " .hash .dynsym .dynstr .text .dynamic .rela.dyn .got .bss .shstrtab "
+text e_usage "usage: shlib lib TABLE OBJECT OUT | shlib call TABLE OUT\n"
+text e_read "shlib: cannot read an input file\n"
+text e_write "shlib: cannot write the output file\n"
+text e_mem "shlib: memory refused\n"
+text e_row "shlib: malformed table row\n"
+text e_num "shlib: malformed number in the table\n"
+text e_name "shlib: a name outside A-Z a-z 0-9 _ (1..63 bytes; a soname also . + -, any length) or repeated\n"
+text e_son "shlib: the table needs exactly one soname row\n"
+text e_noexp "shlib: the table names no export\n"
+text e_trap "shlib: a trap value above 4294967295\n"
+text e_obj "shlib: the object is not an OMOBJ001 version 1 AArch64 object\n"
+text e_imp "shlib: an import with an address or a stack need\n"
+text e_improw "shlib: an import row names no import of the object, or a slot past the import's slots, or more than 8\n"
+text e_frame "shlib: a frame export's parameters do not match its row (a sized ulong frame of 1..9 + states, then one sized view or edit per state, within its size)\n"
+text e_state "shlib: a state row is malformed, repeated, or named before it is declared\n"
+text e_lock "shlib: a lock row is malformed or repeated, or an export of a locked library is not a frame export\n"
+text e_rt "shlib: the code loads a runtime entry other than the trap entry\n"
+text e_rtw "shlib: the code reads or writes through the per-call context (x7) other than the trap-entry load\n"
+text e_addr "shlib: a function address is outside the code, unaligned, out of order or inside the entry slots\n"
+text e_slotb "shlib: an export's entry slot does not branch to its function\n"
+text e_bl "shlib: a BL word has no call record, or two records name one BL\n"
+text e_call "shlib: a call record's offset, source or cost does not fit its BL\n"
+text e_cdst "shlib: a call record's destination is not its BL's target\n"
+text e_miss "shlib: a table export is not an export of the object\n"
+text e_flt "shlib: a float parameter or result; refused\n"
+text e_slot "shlib: more than 6 parameter slots\n"
+text e_ncall "shlib: a call names no export of the table\n"
+text e_reach "shlib: output past the AArch64 branch or literal reach\n"
+text e_stk "shlib: a function needs more stack than the 2^48-byte address space, or its calls form a cycle\n"
+note ---- small helpers
+fn die t view uchar * code int to void
+r = write 2 t 0 len t
+exit code
+end
+fn al8 x ulong to ulong
+ret and add x 7 not ulong 7
+end
+fn al16 x ulong to ulong
+ret and add x 15 not ulong 15
+end
+fn w8 o ulong v ulong to void
+put eb o uchar and v 255
+end
+fn w16 o ulong v ulong to void
+w8 o v
+w8 add o 1 shr v 8
+end
+fn w32 o ulong v ulong to void
+w16 o and v 65535
+w16 add o 2 shr v 16
+end
+fn w64 o ulong v ulong to void
+w32 o and v 4294967295
+w32 add o 4 shr v 32
+end
+note the u32 of eb at o
+fn r32 o ulong to ulong
+v = ulong 0
+for i ulong 4
+v = or v shl ulong get eb add o i mul i 8
+end
+ret v
+end
+note the u64 of ib at o, inside the object
+fn q o ulong to ulong
+if gt add o 8 get nv 1
+die e_obj 1
+end
+v = ulong 0
+for i ulong 8
+v = or v shl ulong get ib add o i mul i 8
+end
+ret v
+end
+note the u64 at object offset o
+fn oq o ulong to ulong
+ret q add get nv 0 o
+end
+note argument ai into ag; its length
+fn ap ai ulong to ulong
+r = argread ai ag 0 4095
+if le r 0
+die e_usage 2
+end
+ret ulong r
+end
+fn argis ai ulong t view uchar * to bool
+r = argread ai ag 0 4095
+if ne r long len t
+ret false
+end
+for i ulong len t bound 4096
+if ne get ag i get t i
+ret false
+end
+end
+ret true
+end
+note append argument ai's file to ib from offset at; the new end
+fn ldf ai ulong from ulong to ulong
+m = ap ai
+fd = fopen ag 0 m int 524288 int 0
+if lt fd 0
+die e_read 3
+end
+n = from
+while true bound 9223372036854775807
+if lt sub len ib n 65536
+r = enlarge ib add add n 65536 len ib
+if lt r 0
+die e_mem 3
+end
+end
+x = read int fd ib n sub len ib n
+if lt x 0
+die e_read 3
+end
+if eq x 0
+break
+end
+n = add n ulong x
+end
+r = fclose int fd
+ret n
+end
+note write eb[0, nv 10) to argument ai's path with mode md
+fn save ai ulong md int to void
+m = ap ai
+r = unlink ag 0 m
+fd = fopen ag 0 m int 524865 md
+if lt fd 0
+die e_write 3
+end
+n = get nv 10
+o = ulong 0
+while lt o n bound 9223372036854775807
+x = write int fd eb o sub n o
+if le x 0
+die e_write 3
+end
+o = add o ulong x
+end
+r = fclose int fd
+if lt r 0
+die e_write 3
+end
+end
+note eb grown to n bytes, all zero
+fn ebnew n ulong to void
+if gt n len eb
+r = enlarge eb n
+if lt r 0
+die e_mem 3
+end
+end
+for i ulong n bound 9223372036854775807
+put eb i 0
+end
+put nv 10 n
+end
+note ---- table rows: the fields of one line into fo/fl, their count into nv 9; returns the next line
+fn row o ulong e ulong to ulong
+put nv 9 0
+s = o
+p = o
+while lt p e bound 9223372036854775807
+c = get ib p
+if eq c 10
+break
+end
+if eq c 9
+k = get nv 9
+if ge k 15
+die e_row 1
+end
+put fo k s
+put fl k sub p s
+put nv 9 add k 1
+s = add p 1
+end
+p = add p 1
+end
+k = get nv 9
+put fo k s
+put fl k sub p s
+put nv 9 add k 1
+if lt p e
+p = add p 1
+end
+ret p
+end
+fn ft i ulong t view uchar * to bool
+if ne get fl i len t
+ret false
+end
+o = get fo i
+for j ulong len t bound 4096
+if ne get ib add o j get t j
+ret false
+end
+end
+ret true
+end
+note field i starts with text t and is longer
+fn fpre i ulong t view uchar * to bool
+if le get fl i len t
+ret false
+end
+o = get fo i
+for j ulong len t bound 4096
+if ne get ib add o j get t j
+ret false
+end
+end
+ret true
+end
+note field i as a decimal u64
+fn fnum i ulong to ulong
+ret dnum get fo i get fl i
+end
+note ib[o, o+n) as a decimal u64
+fn dnum o ulong n ulong to ulong
+if or eq n 0 gt n 20
+die e_num 1
+end
+v = ulong 0
+for j ulong n bound 20
+c = get ib add o j
+if or lt c 48 gt c 57
+die e_num 1
+end
+d = ulong sub c 48
+if gt v div sub 18446744073709551615 d 10
+die e_num 1
+end
+v = add mul v 10 d
+end
+ret v
+end
+note ib[a, a+n) equals ib[b, b+n)
+fn same a ulong b ulong n ulong to bool
+for j ulong n bound 9223372036854775807
+if ne get ib add a j get ib add b j
+ret false
+end
+end
+ret true
+end
+note field i is a name: 1..63 bytes of A-Z a-z 0-9 _ (omc's own name limit), or when so (a soname) at least
+note one byte of those and . + -
+fn fname i ulong so bool to void
+n = get fl i
+if or eq n 0 and not so gt n 63
+die e_name 1
+end
+o = get fo i
+for j ulong n bound 9223372036854775807
+c = get ib add o j
+ok = or and ge c 48 le c 57 eq c 95
+ok = or ok or and ge c 65 le c 90 and ge c 97 le c 122
+if so
+ok = or ok or or eq c 46 eq c 43 eq c 45
+end
+if not ok
+die e_name 1
+end
+end
+end
+note the export named ib[a, a+n), or the export count when none
+fn exfind a ulong n ulong to ulong
+nx = get nv 3
+for k ulong nx bound 9223372036854775807
+b = mul k EXW
+if eq get ex add b 1 n
+if same get ex b a n
+ret k
+end
+end
+end
+ret nx
+end
+fn exrow to void
+nf = get nv 9
+if lt nf 3
+die e_row 1
+end
+nb = ulong 0
+if gt nf 3
+if not ft 3 k_frame
+die e_row 1
+end
+nb = sub nf 4
+if gt nb 5
+die e_frame 1
+end
+end
+fname 1 false
+nx = get nv 3
+if ne exfind get fo 1 get fl 1 nx
+die e_name 1
+end
+t = fnum 2
+if gt t 4294967295
+die e_trap 1
+end
+r = enlarge ex mul add nx 1 EXW
+if lt r 0
+die e_mem 3
+end
+b = mul nx EXW
+for j ulong EXW
+put ex add b j 0
+end
+put ex b get fo 1
+put ex add b 1 get fl 1
+put ex add b 2 t
+if gt nf 3
+put ex add b 8 1
+end
+put ex add b 9 nb
+for j ulong nb bound 5
+s = stfind add j 4
+if eq s get nv 23
+die e_state 1
+end
+put ex add add b 10 j s
+end
+put nv 3 add nx 1
+end
+note the state named by field i, or the state count when none
+fn stfind i ulong to ulong
+n = get nv 23
+for k ulong n bound 9223372036854775807
+b = mul k 4
+if eq get st add b 1 get fl i
+if same get st b get fo i get fl i
+ret k
+end
+end
+end
+ret n
+end
+fn strow to void
+if ne get nv 9 3
+die e_state 1
+end
+fname 1 false
+n = get nv 23
+if ne stfind 1 n
+die e_state 1
+end
+z = fnum 2
+if or eq z 0 gt z 4294967296
+die e_state 1
+end
+r = enlarge st mul add n 1 4
+if lt r 0
+die e_mem 3
+end
+b = mul n 4
+put st b get fo 1
+put st add b 1 get fl 1
+put st add b 2 z
+put st add b 3 get nv 36
+put nv 36 add get nv 36 and add z 63 not ulong 63
+put nv 23 add n 1
+end
+fn needrow to void
+if ne get nv 9 2
+die e_row 1
+end
+fname 1 true
+n = get nv 26
+r = enlarge nd mul add n 1 3
+if lt r 0
+die e_mem 3
+end
+b = mul n 3
+put nd b get fo 1
+put nd add b 1 get fl 1
+put nd add b 2 0
+put nv 26 add n 1
+end
+fn rprow to void
+if or ne get nv 9 2 ne get nv 27 0
+die e_row 1
+end
+n = get fl 1
+if eq n 0
+die e_row 1
+end
+o = get fo 1
+for j ulong n bound 9223372036854775807
+if eq get ib add o j 0
+die e_row 1
+end
+end
+put nv 27 add o 1
+put nv 28 n
+end
+fn lockrow to void
+if or ne get nv 9 4 ne get nv 29 0
+die e_lock 1
+end
+k = stfind 1
+if eq k get nv 23
+die e_state 1
+end
+fname 2 false
+fname 3 false
+put nv 29 add k 1
+put nv 30 get fo 2
+put nv 31 get fl 2
+put nv 32 get fo 3
+put nv 33 get fl 3
+end
+note the import row named ib[a, a+n), or the row count when none
+fn mpfind a ulong n ulong to ulong
+m = get nv 25
+for k ulong m bound 9223372036854775807
+b = mul k 20
+if eq get mp add b 1 n
+if same get mp b a n
+ret k
+end
+end
+end
+ret m
+end
+fn improw to void
+nf = get nv 9
+if or lt nf 2 gt nf 10
+die e_improw 1
+end
+fname 1 false
+m = get nv 25
+if ne mpfind get fo 1 get fl 1 m
+die e_name 1
+end
+r = enlarge mp mul add m 1 20
+if lt r 0
+die e_mem 3
+end
+b = mul m 20
+put mp b get fo 1
+put mp add b 1 get fl 1
+nt = sub nf 2
+put mp add b 2 nt
+put mp add b 19 0
+for j ulong nt bound 8
+mtok add j 2 add b j
+end
+put nv 25 add m 1
+end
+note field i, a token sK or sK+N, into mp at slot word w + 3 and offset word w + 11
+fn mtok i ulong w ulong to void
+o = get fo i
+n = get fl i
+if or lt n 2 ne get ib o 115
+die e_improw 1
+end
+p = ulong 1
+while lt p n bound 9223372036854775807
+if eq get ib add o p 43
+break
+end
+p = add p 1
+end
+put mp add w 3 dnum add o 1 sub p 1
+v = ulong 0
+if lt p n
+v = dnum add add o p 1 sub sub n p 1
+end
+put mp add w 11 v
+end
+note one table row after soname
+fn rowx to void
+if ft 0 k_exp
+exrow
+ret
+end
+if ft 0 k_call
+callrow
+ret
+end
+if ft 0 k_bufeq
+eqrow 1
+ret
+end
+if ft 0 k_bufset
+eqrow 2
+ret
+end
+if ft 0 k_reteq
+eqrow 3
+ret
+end
+if ft 0 k_need
+needrow
+ret
+end
+if ft 0 k_rpath
+rprow
+ret
+end
+if ft 0 k_state
+strow
+ret
+end
+if ft 0 k_lock
+lockrow
+ret
+end
+if ft 0 k_imp
+improw
+ret
+end
+die e_row 1
+end
+fn callrow to void
+nf = get nv 9
+if or lt nf 3 gt nf 13
+die e_row 1
+end
+fname 1 false
+b = clnew
+put cl b get fo 1
+put cl add b 1 get fl 1
+e = ulong 4294967296
+if not ft 2 k_any
+e = fnum 2
+end
+if and gt e 4294967295 not ft 2 k_any
+die e_num 1
+end
+put cl add b 2 e
+na = sub nf 3
+put cl add b 3 na
+for j ulong na bound 10
+f = add j 3
+if ft f k_buf
+put cl add add b 14 j 1
+else
+if ft f k_bufw
+put cl add add b 14 j 2
+else
+if fpre f k_bufp
+put cl add add b 14 j 1
+u = dnum add get fo f 4 sub get fl f 4
+bufref u
+put cl add add b 4 j u
+else
+put cl add add b 4 j fnum f
+end
+end
+end
+end
+end
+note a bufeq (kind 1), bufset (2) or reteq (3) row after a call row, whose name it takes (its GOT slot is never
+note called)
+fn eqrow kind ulong to void
+nc = get nv 4
+if or ne get nv 9 3 eq nc 0
+die e_row 1
+end
+o = fnum 1
+if ne kind 3
+bufref o
+end
+v = fnum 2
+a = mul sub nc 1 CLW
+b = clnew
+put cl b get cl a
+put cl add b 1 get cl add a 1
+put cl add b 4 o
+put cl add b 5 v
+put cl add b 24 kind
+end
+note the buffer reaches 4096 bytes past the largest offset a row names (nv 39 holds that offset + 1)
+fn bufref o ulong to void
+if gt o sub SMAX 1
+die e_num 1
+end
+if ge o get nv 39
+put nv 39 add o 1
+end
+end
+note a new zeroed call row; its first word
+fn clnew to ulong
+nc = get nv 4
+r = enlarge cl mul add nc 1 CLW
+if lt r 0
+die e_mem 3
+end
+b = mul nc CLW
+for i ulong CLW
+put cl add b i 0
+end
+put nv 4 add nc 1
+ret b
+end
+fn parse to void
+p = ulong 0
+e = get nv 0
+ns = ulong 0
+while lt p e bound 9223372036854775807
+p = row p e
+skip = and eq get nv 9 1 eq get fl 0 0
+if gt get fl 0 0
+if eq get ib get fo 0 35
+skip = true
+end
+end
+if not skip
+if ft 0 k_son
+if ne get nv 9 2
+die e_row 1
+end
+fname 1 true
+put nv 5 get fo 1
+put nv 6 get fl 1
+ns = add ns 1
+else
+rowx
+end
+end
+end
+if ne ns 1
+die e_son 1
+end
+if eq get nv 3 0
+die e_noexp 1
+end
+for k ulong get nv 4 bound 9223372036854775807
+b = mul k CLW
+if eq exfind get cl b get cl add b 1 get nv 3
+die e_ncall 1
+end
+end
+if ne get nv 29 0
+for k ulong get nv 3 bound 9223372036854775807
+if eq get ex add mul k EXW 8 0
+die e_lock 1
+end
+end
+end
+end
+note ---- dynstr
+fn dsgrow n ulong to void
+if gt n len ds
+r = enlarge ds add n 4096
+if lt r 0
+die e_mem 3
+end
+end
+end
+note append ib[a, a+n) and a zero; its offset
+fn dsib a ulong n ulong to ulong
+s = get nv 2
+dsgrow add add s n 1
+for j ulong n bound 9223372036854775807
+put ds add s j get ib add a j
+end
+put ds add s n 0
+put nv 2 add add s n 1
+ret s
+end
+fn dstx t view uchar * to ulong
+s = get nv 2
+dsgrow add add s len t 1
+for j ulong len t bound 4096
+put ds add s j get t j
+end
+put ds add s len t 0
+put nv 2 add add s len t 1
+ret s
+end
+fn dsinit to void
+dsgrow 1
+put ds 0 0
+put nv 2 1
+end
+note SysV ELF hash of the dynstr string at o
+fn ehash o ulong to ulong
+h = ulong 0
+p = o
+while ne get ds p 0 bound 9223372036854775807
+h = and add shl h 4 ulong get ds p 4294967295
+g = and h 4026531840
+if ne g 0
+h = xor h shr g 24
+end
+h = and h not g
+p = add p 1
+end
+ret h
+end
+note the dynstr offset of symbol k + 1 (library: ex 4, then the imports' im 2; probe: cd)
+fn symname k ulong lib bool to ulong
+if lib
+nx = get nv 3
+if lt k nx
+ret get ex add mul k EXW 4
+end
+ret get im add mul sub k nx 8 2
+end
+ret get cd k
+end
+note .hash at off for n symbols after the null one: n buckets, n + 1 chain entries
+fn nbk n ulong to ulong
+if eq n 0
+ret 1
+end
+ret n
+end
+fn wrhash off ulong n ulong lib bool to void
+nb = nbk n
+w32 off nb
+w32 add off 4 add n 1
+cb = add off 8
+ch = add cb mul nb 4
+for k ulong n bound 9223372036854775807
+s = add k 1
+bo = add cb mul rem ehash symname k lib nb 4
+w32 add ch mul s 4 r32 bo
+w32 bo s
+end
+end
+note copy ds to eb at off
+fn wrstr off ulong to void
+for j ulong get nv 2 bound 9223372036854775807
+put eb add off j get ds j
+end
+end
+fn wrbytes off ulong t view uchar * to void
+for j ulong len t bound 4096
+c = get t j
+if eq c 32
+c = 0
+end
+put eb add off j c
+end
+end
+note ELF64 header: type, entry, program headers, section header offset, sections
+fn wrehdr ty ulong entry ulong nph ulong shoff ulong nsh ulong to void
+w32 0 1179403647
+w8 4 2
+w8 5 1
+w8 6 1
+w16 16 ty
+w16 18 183
+w32 20 1
+w64 24 entry
+w64 32 64
+w64 40 shoff
+w16 52 64
+w16 54 56
+w16 56 nph
+if ne nsh 0
+w16 58 64
+w16 60 nsh
+w16 62 sub nsh 1
+end
+end
+note program header i; a PT_LOAD is aligned to 64 KiB, anything else to 8
+fn wrph i ulong ty ulong fg ulong off ulong va ulong sz ulong to void
+o = add 64 mul i 56
+w32 o ty
+w32 add o 4 fg
+w64 add o 8 off
+w64 add o 16 va
+w64 add o 24 va
+w64 add o 32 sz
+w64 add o 40 sz
+if eq ty 1
+w64 add o 48 65536
+else
+w64 add o 48 8
+end
+end
+note section header i (address = offset + nv 16 when allocated)
+fn wrsh i ulong nm ulong ty ulong fg ulong off ulong sz ulong to void
+o = add get nv 15 mul i 64
+w32 o nm
+w32 add o 4 ty
+w64 add o 8 fg
+if ne and fg 2 0
+w64 add o 16 add off get nv 16
+end
+w64 add o 24 off
+w64 add o 32 sz
+end
+fn wrshl i ulong lk ulong inf ulong al ulong es ulong to void
+o = add get nv 15 mul i 64
+w32 add o 40 lk
+w32 add o 44 inf
+w64 add o 48 al
+w64 add o 56 es
+end
+fn dyn o ulong tag ulong v ulong to ulong
+w64 o tag
+w64 add o 8 v
+ret add o 16
+end
+note a B or BL (op) at offset p to offset t, both in the same address space
+fn wrb p ulong t ulong op ulong to void
+d = sub t p
+if ne and d 3 0
+die e_obj 1
+end
+if and ge d 134217728 lt d sub ulong 0 134217728
+die e_reach 1
+end
+w32 p or op and shr d 2 67108863
+end
+note ADR rd at p to t
+fn wradr p ulong t ulong rd ulong to void
+d = sub t p
+if and ge d 1048576 lt d sub ulong 0 1048576
+die e_reach 1
+end
+w32 p or or 268435456 rd or shl and d 3 29 shl and shr d 2 524287 5
+end
+note LDR X16 (literal) at p from t
+fn wrldr p ulong t ulong to void
+d = sub t p
+if and ge d 1048576 lt d sub ulong 0 1048576
+die e_reach 1
+end
+w32 p or 1476395024 shl and shr d 2 524287 5
+end
+note MOVZ (k 0) or MOVK (k 1..3, shift 16k) of the 16 bits v into rd
+fn wrmov p ulong k ulong v ulong rd ulong to void
+op = ulong 3531603968
+if ne k 0
+op = or 4068474880 shl k 21
+end
+w32 p or or op rd shl and v 65535 5
+end
+note ---- the object
+fn objparse to void
+b = get nv 0
+e = get nv 1
+if lt sub e b 176
+die e_obj 1
+end
+for j ulong 8
+if ne get ib add b j get k_obj j
+die e_obj 1
+end
+end
+if or ne oq 8 1 or ne oq 16 1 or gt oq 24 1 ne oq 32 176
+die e_obj 1
+end
+for j ulong 13
+if ne oq add 72 mul j 8 0
+die e_obj 1
+end
+end
+c = oq 40
+if or gt c sub e b lt c 176
+die e_obj 1
+end
+if ne and c 3 0
+die e_obj 1
+end
+put nv 8 c
+nf = oq 48
+nc = oq 56
+note a function record takes at least 48 bytes and a call record 32: counts past that are malformed, and
+note checking them first keeps every size product below 2^64
+if or gt nf div sub e b 48 gt nc div sub e b 32
+die e_obj 1
+end
+put nv 7 nf
+put nv 17 nc
+r = enlarge fr mul add nf 1 8
+if lt r 0
+die e_mem 3
+end
+r = enlarge ck mul add nc 1 4
+if lt r 0
+die e_mem 3
+end
+o = c
+for i ulong nf bound 9223372036854775807
+o = frec i o
+end
+if ne get nv 22 oq 64
+die e_obj 1
+end
+for k ulong nc bound 9223372036854775807
+o = crec k o
+end
+if ne o sub e b
+die e_obj 1
+end
+slots
+uniq
+blscan
+needs
+end
+note the B slot of the k-th export (record order) at 176 + 4k branches to that export's own address
+fn slots to void
+k = ulong 0
+for i ulong get nv 7 bound 9223372036854775807
+if eq get fr mul i 8 1
+w = add 176 mul k 4
+bslot w get fr add mul i 8 1
+k = add k 1
+end
+end
+end
+note the word at object offset w is a B to object offset a
+fn bslot w ulong a ulong to void
+if ne shr ib32 add get nv 0 w 26 5
+die e_slotb 1
+end
+if ne brt w a
+die e_slotb 1
+end
+if lt a add 176 mul oq 64 4
+die e_addr 1
+end
+end
+note the target of the B or BL word at object offset w
+fn brt w ulong to ulong
+m = and ib32 add get nv 0 w 67108863
+t = add w mul m 4
+if ne and m 33554432 0
+t = sub t 268435456
+end
+ret t
+end
+note no two non-imported function names are equal
+fn uniq to void
+nf = get nv 7
+for i ulong nf bound 9223372036854775807
+for j ulong i bound 9223372036854775807
+if dupn i j
+die e_obj 1
+end
+end
+end
+end
+fn dupn i ulong j ulong to bool
+a = mul i 8
+b = mul j 8
+if ne get fr add a 6 get fr add b 6
+ret false
+end
+ret same get fr add a 5 get fr add b 5 get fr add a 6
+end
+note function i's checks (spec/omegese-modules.md): flags 0, 1 or 2; a private or exported function's address
+note aligned, inside the code and above the previous one; a legal result type; zero name padding; legal
+note parameter records. nv 19 holds the previous address, nv 22 counts exports.
+fn fchk i ulong o ulong to void
+f = mul i 8
+fg = get fr f
+if gt fg 2
+die e_obj 1
+end
+if eq fg 1
+put nv 22 add get nv 22 1
+end
+a = get fr add f 1
+if lt fg 2
+if or lt a 176 or ge a get nv 8 or ne and a 3 0 le a get nv 19
+die e_addr 1
+end
+put nv 19 a
+end
+rt = get fr add f 2
+if or eq rt 0 gt rt 13
+die e_obj 1
+end
+s = add add get nv 0 o 48
+padz add s get fr add f 6 get fr add f 4
+precs f
+end
+note function record f's parameter records
+fn precs f ulong to void
+for p ulong get fr add f 3 bound 6
+prec add get fr add f 4 mul p 40
+end
+end
+note the bytes ib[s, e) are zero (a name's padding)
+fn padz s ulong e ulong to void
+for j ulong sub e s bound 8
+if ne get ib add s j 0
+die e_obj 1
+end
+end
+end
+note parameter record at ib offset p: type 1..13 but not 12 (void), kind 0, 2 or 3, layout 0, fresh 0 or 1
+fn prec p ulong to void
+t = q p
+k = q add p 8
+if or or eq t 0 gt t 13 eq t 12
+die e_obj 1
+end
+if and ne k 0 and ne k 2 ne k 3
+die e_obj 1
+end
+if or ne q add p 24 0 gt q add p 32 1
+die e_obj 1
+end
+if and eq k 0 ne q add p 16 0
+die e_obj 1
+end
+end
+note the end of function s's code: the lowest higher address of a private or exported function, else the
+note code end
+fn fend s ulong to ulong
+a = get fr add mul s 8 1
+e = get nv 8
+for i ulong get nv 7 bound 9223372036854775807
+x = get fr add mul i 8 1
+ok = lt get fr mul i 8 2
+if and ok and gt x a lt x e
+e = x
+end
+end
+ret e
+end
+note every BL word of the code [176, C) has exactly one call record (spec: "Every native BL word must have a
+note record"), so the stack needs settle over every call
+fn blscan to void
+b = get nv 0
+n = ulong 0
+for i ulong div sub get nv 8 176 4 bound 9223372036854775807
+if eq shr ib32 add add b 176 mul i 4 26 37
+n = add n 1
+end
+end
+if ne n get nv 17
+die e_bl 1
+end
+for k ulong get nv 17 bound 9223372036854775807
+w = get ck add mul k 4 3
+for j ulong k bound 9223372036854775807
+if eq get ck add mul j 4 3 w
+die e_bl 1
+end
+end
+end
+end
+note function record i at object offset o into fr (0 flags, 1 address, 2 result type, 3 parameters, 4 their
+note records in ib, 5 name in ib, 6 name length, 7 stack need, first its own frame); the next record's offset
+fn frec i ulong o ulong to ulong
+b = get nv 0
+if gt add o 48 sub get nv 1 b
+die e_obj 1
+end
+f = mul i 8
+put fr f oq o
+put fr add f 1 oq add o 8
+put fr add f 2 oq add o 16
+np = oq add o 24
+if gt np 6
+die e_slot 1
+end
+put fr add f 3 np
+put fr add f 7 oq add o 32
+if gt get fr add f 7 SMAX
+die e_stk 1
+end
+nl = oq add o 40
+if gt nl 63
+die e_obj 1
+end
+put fr add f 5 add b add o 48
+put fr add f 6 nl
+n = al8 add add o 48 nl
+put fr add f 4 add b n
+n = add n mul np 40
+if gt n sub get nv 1 b
+die e_obj 1
+end
+impchk f
+fchk i o
+ret n
+end
+note function record word f: an import (flags 2) has address 0 and needs no stack
+fn impchk f ulong to void
+if eq get fr f 2
+if or ne get fr add f 1 0 ne get fr add f 7 0
+die e_imp 1
+end
+end
+end
+note call record k at object offset o into ck (source, destination, stack cost, instruction offset): the
+note instruction is a BL inside the source function; the next record's offset
+fn crec k ulong o ulong to ulong
+if gt add o 32 sub get nv 1 get nv 0
+die e_obj 1
+end
+nf = get nv 7
+s = oq add o 8
+d = oq add o 16
+if or ge s nf ge d nf
+die e_obj 1
+end
+w = oq o
+csite s w
+if eq get fr mul d 8 2
+if ne ib32 add get nv 0 w 2483027968
+die e_cdst 1
+end
+else
+if ne brt w get fr add mul d 8 1
+die e_cdst 1
+end
+end
+if eq oq add o 24 0
+die e_call 1
+end
+x = mul k 4
+put ck x s
+put ck add x 1 d
+put ck add x 2 oq add o 24
+put ck add x 3 w
+if gt get ck add x 2 SMAX
+die e_stk 1
+end
+ret add o 32
+end
+note the call instruction at object offset w: aligned, inside function s and a BL
+fn csite s ulong w ulong to void
+if or lt w get fr add mul s 8 1 ne and w 3 0
+die e_call 1
+end
+if ge w fend s
+die e_call 1
+end
+if ne shr ib32 add get nv 0 w 26 37
+die e_call 1
+end
+end
+note the stack each function needs, settled as the linker does: need(f) = max(local(f), cost(call) +
+note need(callee) for each call of f). Each pass lengthens every settled path by one call, so nf + 1 passes
+note settle an acyclic graph; a change in the last pass is a cycle. Values stay at or below SMAX (refused past it).
+fn needs to void
+nf = get nv 7
+for p ulong add nf 1 bound 9223372036854775807
+put nv 18 0
+for k ulong get nv 17 bound 9223372036854775807
+nstep k
+end
+if eq get nv 18 0
+ret
+end
+end
+die e_stk 1
+end
+fn nstep k ulong to void
+x = mul k 4
+d = mul get ck add x 1 8
+v = add get ck add x 2 get fr add d 7
+s = mul get ck x 8
+if gt v SMAX
+die e_stk 1
+end
+if gt v get fr add s 7
+put fr add s 7 v
+put nv 18 1
+end
+end
+note the u32 of ib at o
+fn ib32 o ulong to ulong
+v = ulong 0
+for j ulong 4
+v = or v shl ulong get ib add o j mul j 8
+end
+ret v
+end
+note no use of x7 as a base register except the trap-entry load LDR Xt, [X7, #16]: every instruction of the
+note load/store group (literal loads aside, which have no base register) whose Rn is x7 is refused; another
+note LDR (immediate, 64-bit) offset is e_rt, any other form e_rtw. The wrapper's saved registers sit in the frame
+note x7 points at.
+fn rtscan to void
+b = add get nv 0 176
+n = div sub get nv 8 176 4
+for i ulong n bound 9223372036854775807
+w = ib32 add b mul i 4
+if eq and w 4290773984 4181721312
+if ne and shr w 10 4095 2
+die e_rt 1
+end
+else
+if lsx7 w
+die e_rtw 1
+end
+end
+end
+end
+note w is in the load/store group (op0 x1x0), is not a literal load (011x 0 0), and has base register x7
+fn lsx7 w ulong to bool
+if ne and w 167772160 134217728
+ret false
+end
+if eq and w 989855744 402653184
+ret false
+end
+ret eq and shr w 5 31 7
+end
+fn exbind k ulong to void
+x = mul k EXW
+a = get ex x
+n = get ex add x 1
+for i ulong get nv 7 bound 9223372036854775807
+if fnis i a n
+put ex add x 3 i
+if ne get ex add x 8 0
+frchk k
+end
+ret
+end
+end
+die e_miss 1
+end
+note the bytes of one element of type ty (a float or integer type: 1..11 but not 12)
+fn esz ty ulong to ulong
+if or le ty 2 eq ty 6
+ret 1
+end
+if or eq ty 3 eq ty 7
+ret 2
+end
+if or or eq ty 4 eq ty 8 eq ty 10
+ret 4
+end
+ret 8
+end
+note frame export k: a non-float result; 1 + its states parameters; the first a sized view or edit of ulong
+note (count 1..9 + states), each further one sized, within its state; ex 15 its frame bytes, which ADD X16, SP,
+note #frame + 192 must reach with its 12-bit immediate
+fn frchk k ulong to void
+x = mul k EXW
+f = mul get ex add x 3 8
+if isflt get fr add f 2
+die e_flt 1
+end
+nb = get ex add x 9
+if ne get fr add f 3 add nb 1
+die e_frame 1
+end
+pr = get fr add f 4
+if or or ne q pr 5 eq q add pr 8 0 eq q add pr 16 0
+die e_frame 1
+end
+if gt q add pr 16 add 9 get nv 23
+die e_frame 1
+end
+for j ulong nb bound 5
+frpar x j pr
+end
+fb = al16 mul 8 add 9 get nv 23
+if gt add fb 192 4080
+die e_reach 1
+end
+put ex add x 15 fb
+end
+note frame export at ex word x: its parameter j + 1 (records from pr) is sized and fits its state
+fn frpar x ulong j ulong pr ulong to void
+o = add pr mul add j 1 40
+c = q add o 16
+ty = q o
+if or or eq q add o 8 0 eq c 0 gt ty 11
+die e_frame 1
+end
+s = get ex add add x 10 j
+z = get st add mul s 4 2
+e = esz ty
+if gt c div z e
+die e_frame 1
+end
+end
+note ---- imports
+note append an import symbol named ib[a, a+n) for object function fi; its index
+fn imadd a ulong n ulong fi ulong to ulong
+i = get nv 24
+r = enlarge im mul add i 1 8
+if lt r 0
+die e_mem 3
+end
+x = mul i 8
+put im x a
+put im add x 1 n
+put im add x 2 0
+put im add x 3 fi
+m = mpfind a n
+put im add x 4 m
+if lt m get nv 25
+put mp add mul m 20 19 1
+end
+put im add x 5 0
+put im add x 6 0
+put im add x 7 0
+put nv 24 add i 1
+ret i
+end
+note the import symbol named ib[a, a+n), added for the lock when the object does not import it
+fn imsym a ulong n ulong to ulong
+for i ulong get nv 24 bound 9223372036854775807
+x = mul i 8
+if eq get im add x 1 n
+if same get im x a n
+ret i
+end
+end
+end
+ret imadd a n get nv 7
+end
+note the import symbol of object function d
+fn imof d ulong to ulong
+for i ulong get nv 24 bound 9223372036854775807
+if eq get im add mul i 8 3 d
+ret i
+end
+end
+die e_obj 1
+ret 0
+end
+note the object's imports in function order, then the lock's; every import row used; each import's slots
+fn imps to void
+nf = get nv 7
+for i ulong nf bound 9223372036854775807
+f = mul i 8
+if eq get fr f 2
+r = imadd get fr add f 5 get fr add f 6 i
+imchk r
+end
+end
+if ne get nv 29 0
+put nv 34 imsym get nv 30 get nv 31
+put nv 35 imsym get nv 32 get nv 33
+end
+for k ulong get nv 25 bound 9223372036854775807
+if eq get mp add mul k 20 19 0
+die e_improw 1
+end
+end
+end
+note import i: no float result or scalar, at most 6 slots, its row's tokens within them
+fn imchk i ulong to void
+x = mul i 8
+f = mul get im add x 3 8
+if isflt get fr add f 2
+die e_flt 1
+end
+put nv 20 0
+pr = get fr add f 4
+for j ulong get fr add f 3 bound 6
+w = pext add pr mul j 40
+end
+ns = get nv 20
+if gt ns 6
+die e_slot 1
+end
+put im add x 7 ns
+rowchk get im add x 4 ns
+end
+note import row r (none when r is the row count): every token's slot below ns
+fn rowchk r ulong ns ulong to void
+if ge r get nv 25
+ret
+end
+y = mul r 20
+for c ulong get mp add y 2 bound 8
+t = get mp add add y 3 c
+if ge t ns
+die e_improw 1
+end
+end
+end
+note import i's veneer bytes (0 for one only the lock calls): STP, the argument moves of its row, ADRP, LDR,
+note BLR, the result's extension, LDP, RET
+fn vsz i ulong to ulong
+x = mul i 8
+fi = get im add x 3
+if eq fi get nv 7
+ret 0
+end
+n = add 6 rowwds get im add x 4 get im add x 7
+if ne extw get fr add mul fi 8 2 0 0
+n = add n 1
+end
+ret mul n 4
+end
+note the argument-move words of import row r for an import of ns slots (0 when r is the row count)
+fn rowwds r ulong ns ulong to ulong
+if ge r get nv 25
+ret 0
+end
+y = mul r 20
+n = ns
+for c ulong get mp add y 2 bound 8
+t = get mp add add y 11 c
+if eq t 0
+n = add n 1
+else
+n = add n 5
+end
+end
+ret n
+end
+note the GOT slot address of import i, and the address of state s
+fn gotva i ulong to ulong
+ret add add get ly 8 get nv 37 mul i 8
+end
+fn stva s ulong to ulong
+ret add add get ly 8 get ly 15 get st add mul s 4 3
+end
+note ADRP rd at p to t's 4 KiB page; ADD rd, rs, #(t mod 4096); LDR rd, [rs, #(t mod 4096)] (t 8-aligned)
+fn wradrp p ulong t ulong rd ulong to void
+g = sub shr t 12 shr p 12
+if and ge g 1048576 lt g sub ulong 0 1048576
+die e_reach 1
+end
+w32 p or or 2415919104 rd or shl and g 3 29 shl and shr g 2 524287 5
+end
+fn wraddlo p ulong t ulong rs ulong rd ulong to void
+w32 p or or 2432696320 rd or shl and t 4095 10 shl rs 5
+end
+fn wrldrlo p ulong t ulong rs ulong rd ulong to void
+w32 p or or 4181721088 rd or shl div and t 4095 8 10 shl rs 5
+end
+note import i's veneer at im 5 (the header's imports)
+fn wrven i ulong to void
+x = mul i 8
+p = get im add x 5
+f = mul get im add x 3 8
+w32 p 2847898599
+p = add p 4
+p = wrvmv p get im add x 4 get im add x 7
+g = gotva i
+wradrp p g 16
+wrldrlo add p 4 g 16 16
+w32 add p 8 3594453504
+p = add p 12
+e = extw get fr add f 2 0
+if ne e 0
+w32 p e
+p = add p 4
+end
+w32 p 2831252455
+w32 add p 4 3596551104
+end
+note the argument moves at p of import row r for ns slots: MOV x9+k, xk; then per token c, MOV xc, x9+K or
+note MOVZ/MOVK X16, N; ADD xc, x9+K, X16 (nothing when r is the row count); the next offset
+fn wrvmv p ulong r ulong ns ulong to ulong
+if ge r get nv 25
+ret p
+end
+for k ulong ns bound 6
+w32 p or 2852127712 or shl k 16 add 9 k
+p = add p 4
+end
+y = mul r 20
+for c ulong get mp add y 2 bound 8
+p = wrvtok p y c
+end
+ret p
+end
+note token c of the import row at mp word y, at p; the next offset
+fn wrvtok p ulong y ulong c ulong to ulong
+a = add add y 3 c
+sl = add 9 get mp a
+off = get mp add a 8
+if eq off 0
+w32 p or 2852127712 or shl sl 16 c
+ret add p 4
+end
+for h ulong 4
+wrmov add p mul h 4 h shr off mul h 16 16
+end
+w32 add p 16 or 2332033024 or 1048576 or shl sl 5 c
+ret add p 20
+end
+note object function i is exported under the name ib[a, a+n)
+fn fnis i ulong a ulong n ulong to bool
+f = mul i 8
+if or ne get fr f 1 ne get fr add f 6 n
+ret false
+end
+ret same get fr add f 5 a n
+end
+note the extension of a scalar of type ty in register s: UBFX/SBFX X, X, #0, #width (0 none)
+fn extw ty ulong s ulong to ulong
+d = or shl s 5 s
+if le ty 2
+ret or 3544194048 d
+end
+if eq ty 3
+ret or 3544202240 d
+end
+if eq ty 4
+ret or 3544218624 d
+end
+if eq ty 6
+ret or 2470452224 d
+end
+if eq ty 7
+ret or 2470460416 d
+end
+if eq ty 8
+ret or 2470476800 d
+end
+ret 0
+end
+fn isflt ty ulong to bool
+ret or eq ty 10 eq ty 11
+end
+note parameter record o: advances the slot count nv 20; the extension word (0 none). A float scalar is refused;
+note a float view or edit is a pointer in an x register like any other.
+fn pext o ulong to ulong
+ty = q o
+if and eq q add o 8 0 isflt ty
+die e_flt 1
+end
+s = get nv 20
+if eq q add o 8 0
+put nv 20 add s 1
+ret extw ty s
+end
+if eq q add o 16 0
+put nv 20 add s 2
+else
+put nv 20 add s 1
+end
+ret 0
+end
+note the extensions of export k, written from eb offset wa when wr; their count
+fn exts k ulong wr bool wa ulong to ulong
+f = mul get ex add mul k EXW 3 8
+if isflt get fr add f 2
+die e_flt 1
+end
+put nv 20 0
+put nv 21 0
+pr = get fr add f 4
+for j ulong get fr add f 3 bound 6
+w = pext add pr mul j 40
+if ne w 0
+n = get nv 21
+if wr
+w32 add wa mul n 4 w
+end
+put nv 21 add n 1
+end
+end
+if gt get nv 20 6
+die e_slot 1
+end
+ret get nv 21
+end
+note STP or LDP (op) of registers r and r + 1 at [sp, #8 * ix]
+fn pw op ulong r ulong ix ulong to ulong
+a = or shl ix 15 shl add r 1 10
+ret or or op a or 992 r
+end
+note the register save area at sp + 32: STP (LDP when back) of x19..x30 and d8..d15, 10 words from p
+fn saves p ulong back bool to void
+xo = ulong 2835349504
+vo = ulong 1828716544
+if back
+xo = ulong 2839543808
+vo = ulong 1832910848
+end
+for i ulong 6
+v = pw xo add 19 mul i 2 add 4 mul i 2
+w32 add p mul i 4 v
+end
+for i ulong 4
+v = pw vo add 8 mul i 2 add 16 mul i 2
+w32 add p mul add i 6 4 v
+end
+end
+note ---- the library
+note export k's wrapper: tx is the trap entry (the shared return follows it at tx + 8), cb the object's code
+fn wrwrap k ulong tx ulong cb ulong to void
+b = mul k EXW
+if ne get ex add b 8 0
+wrframe k tx cb
+ret
+end
+p = get ex add b 5
+w32 p 3506635775
+saves add p 4 false
+wradr add p 44 tx 16
+w32 add p 48 4177529840
+t = get ex add b 2
+wrmov add p 52 0 t 16
+wrmov add p 56 1 shr t 16 16
+w32 add p 60 4177530864
+n = exts k true wrprobe k add p 64
+a = add wrprobe k add p 64 mul n 4
+w32 a 2432697319
+f = mul get ex add b 3 8
+wrb add a 4 add cb sub get fr add f 1 176 2483027968
+wrb add a 8 add tx 8 335544320
+end
+note frame export k's wrapper: the 16 words above (to the trap value's store), STR XZR, [SP, #8] (the lock
+note flag) when locked, SUB SP, SP, #frame; STP of x0..x7 at [sp]; per state ADRP, ADD, STR X16 at
+note [sp, #64 + 8j]; when locked, the LOCK call (ADRP X0, ADD X0, ADRP X16, LDR X16 from its GOT slot, BLR
+note X16; CBZ W0, +16; LDR X0, [SP, #frame + 24]; ADD SP, SP, #frame; B shared return; MOVZ X16, #1; STR X16,
+note [SP, #frame + 8]); the stack probe; ADD X0, SP, #0 (the frame); per bound state ADRP, ADD into x1..x5;
+note ADD X7, SP, #frame; BL body; ADD SP, SP, #frame; B shared return
+fn wrframe k ulong tx ulong cb ulong to void
+b = mul k EXW
+p = get ex add b 5
+fb = get ex add b 15
+w32 p 3506635775
+saves add p 4 false
+wradr add p 44 tx 16
+w32 add p 48 4177529840
+t = get ex add b 2
+wrmov add p 52 0 t 16
+wrmov add p 56 1 shr t 16 16
+w32 add p 60 4177530864
+p = wrfsav add p 64 fb
+p = wrflk p fb tx
+p = wrprobe k p
+p = wrfbind p b
+w32 p or 2432697319 shl fb 10
+f = mul get ex add b 3 8
+wrb add p 4 add cb sub get fr add f 1 176 2483027968
+w32 add p 8 or 2432697343 shl fb 10
+wrb add p 12 add tx 8 335544320
+end
+note at p: the lock flag's clear when locked, SUB SP, the four STPs and the state stores; the next offset
+fn wrfsav p ulong fb ulong to ulong
+if ne get nv 29 0
+w32 p 4177528831
+p = add p 4
+end
+w32 p or 3506439167 shl fb 10
+for i ulong 4
+v = pw 2835349504 mul i 2 mul i 2
+w32 add add p 4 mul i 4 v
+end
+p = add p 20
+w32 p or 2432697328 shl add fb 192 10
+w32 add p 4 or 4177527776 or shl add 8 get nv 23 10 16
+p = add p 8
+for j ulong get nv 23 bound 9223372036854775807
+a = stva j
+wradrp p a 16
+wraddlo add p 4 a 16 16
+w32 add p 8 or 4177527776 or shl add 8 j 10 16
+p = add p 12
+end
+ret p
+end
+note at p, when locked: the LOCK call and its refusal path; the next offset
+fn wrflk p ulong fb ulong tx ulong to ulong
+if eq get nv 29 0
+ret p
+end
+a = stva sub get nv 29 1
+wradrp p a 0
+wraddlo add p 4 a 0 0
+g = gotva get nv 34
+wradrp add p 8 g 16
+wrldrlo add p 12 g 16 16
+w32 add p 16 3594453504
+w32 add p 20 872415360
+w32 add p 24 or 4181722080 shl div add fb 24 8 10
+w32 add p 28 or 2432697343 shl fb 10
+wrb add p 32 add tx 8 335544320
+wrmov add p 36 0 1 16
+w32 add p 40 or 4177527776 or shl div add fb 8 8 10 16
+ret add p 44
+end
+note at p: ADD X0, SP, #0, then the bound states of the export at ex word b into x1..x5; the next offset
+fn wrfbind p ulong b ulong to ulong
+w32 p 2432697312
+p = add p 4
+for j ulong get ex add b 9 bound 5
+a = stva get ex add add b 10 j
+r = add j 1
+wradrp p a r
+wraddlo add p 4 a r r
+p = add p 8
+end
+ret p
+end
+note frame export k's wrapper words (wrframe)
+fn fwords k ulong to ulong
+b = mul k EXW
+n = add add 28 mul 3 get nv 23 add pwds k mul 2 get ex add b 9
+if ne get nv 29 0
+n = add n 12
+end
+ret n
+end
+note the stack probe at p when export k's body needs stack: touch one word in each 4 KiB page below the
+note wrapper's lowest store [sp, #16], down past the body's need, top first, so no two touches are more than
+note 4096 bytes apart and a stack too small for the body faults on a 4 KiB guard page before the body runs:
+note ADD X16, SP, #16; MOVZ/MOVK X17, pages; loop: SUB X16, X16, #1, LSL #12; LDR XZR, [X16];
+note SUBS X17, X17, #1; B.NE loop. The next offset.
+fn wrprobe k ulong p ulong to ulong
+g = pgs k
+if eq g 0
+ret p
+end
+w32 p 2432713712
+wrmov add p 4 0 g 17
+wrmov add p 8 1 shr g 16 17
+wrmov add p 12 2 shr g 32 17
+w32 add p 16 3510634000
+w32 add p 20 4181721631
+w32 add p 24 4043310641
+w32 add p 28 1426063265
+ret add p 32
+end
+note the 4 KiB pages export k's probe touches: 0 when its function needs no stack, else the settled need plus
+note the 16 bytes from sp to the wrapper's lowest store, rounded up, so the last touch is at or below sp - need
+fn pgs k ulong to ulong
+f = mul get ex add mul k EXW 3 8
+n = get fr add f 7
+if eq n 0
+ret 0
+end
+ret div add n 4111 4096
+end
+note the probe's words for export k: 8, or 0 when the body needs no stack
+fn pwds k ulong to ulong
+if eq pgs k 0
+ret 0
+end
+ret 8
+end
+note the library layout in ly: 0 .hash, 1 its bytes, 2 .dynsym, 3 .dynstr, 4 .text (the trap entry), 5 the
+note object's code, 6 the end of the RX segment, 7 the RW segment's file offset (.dynamic, then .got), 8 its
+note address, 9 .shstrtab, 10 the section headers, 11 symbols, 12 .rela.dyn, 13 the veneers, 14 .got's file
+note offset, 15 the state area's offset in the RW segment (64-aligned, after .got), 16 the RW segment's size
+note in memory
+fn liblay to void
+nx = get nv 3
+imps
+dsinit
+put nv 13 dsib get nv 5 get nv 6
+for j ulong get nv 26 bound 9223372036854775807
+b = mul j 3
+put nd add b 2 dsib get nd b get nd add b 1
+end
+if ne get nv 27 0
+put nv 14 dsib sub get nv 27 1 get nv 28
+end
+for k ulong nx bound 9223372036854775807
+b = mul k EXW
+put ex add b 4 dsib get ex b get ex add b 1
+exbind k
+if ne get ex add b 8 0
+put ex add b 6 mul fwords k 4
+else
+put ex add b 7 exts k false 0
+w = add 19 pwds k
+put ex add b 6 mul add w get ex add b 7 4
+end
+end
+ni = get nv 24
+for i ulong ni bound 9223372036854775807
+x = mul i 8
+put im add x 2 dsib get im x get im add x 1
+end
+rtscan
+ns = add add nx ni 1
+put ly 11 ns
+put ly 0 288
+put ly 1 mul add nbk add nx ni add ns 2 4
+put ly 2 al8 add get ly 0 get ly 1
+put ly 3 add get ly 2 mul ns 24
+put ly 12 al8 add get ly 3 get nv 2
+put ly 4 al16 add get ly 12 mul ni 24
+note .text: the trap entry and the shared return (14 words, 23 with the lock's UNLOCK call), the wrappers, the
+note object's code, then the veneers
+put nv 38 56
+if ne get nv 29 0
+put nv 38 92
+end
+wo = add get ly 4 get nv 38
+for k ulong nx bound 9223372036854775807
+b = mul k EXW
+put ex add b 5 wo
+wo = add wo get ex add b 6
+end
+note the object's code keeps its 16-byte alignment (it starts at 176 in the object)
+put ly 5 al16 wo
+put ly 13 add get ly 5 sub get nv 8 176
+vo = get ly 13
+for i ulong ni bound 9223372036854775807
+x = mul i 8
+put im add x 5 vo
+put im add x 6 vsz i
+vo = add vo get im add x 6
+end
+put ly 6 vo
+note the RW segment at a 64-byte boundary (its address is its offset + 64 KiB), so each state, at a multiple of
+note 64 from it, is 64-byte aligned as the state row promises
+put ly 7 and add get ly 6 63 not ulong 63
+put ly 8 add get ly 7 65536
+de = add get nv 26 11
+if ne get nv 27 0
+de = add de 1
+end
+put nv 37 mul de 16
+put ly 14 add get ly 7 get nv 37
+put ly 15 and add add get nv 37 mul ni 8 63 not ulong 63
+put ly 16 add get ly 15 get nv 36
+put ly 9 add get ly 14 mul ni 8
+put ly 10 al8 add get ly 9 len t_shs
+put nv 15 get ly 10
+end
+fn libsyms to void
+nx = get nv 3
+ni = get nv 24
+wrhash get ly 0 add nx ni true
+for k ulong nx bound 9223372036854775807
+b = mul k EXW
+o = add get ly 2 mul add k 1 24
+w32 o get ex add b 4
+w8 add o 4 18
+w16 add o 6 4
+w64 add o 8 get ex add b 5
+w64 add o 16 get ex add b 6
+end
+note each import: an undefined global function symbol, and its R_AARCH64_GLOB_DAT (1025) at its GOT slot
+for i ulong ni bound 9223372036854775807
+s = add add nx i 1
+o = add get ly 2 mul s 24
+w32 o get im add mul i 8 2
+w8 add o 4 18
+r = add get ly 12 mul i 24
+w64 r gotva i
+w64 add r 8 or shl s 32 1025
+end
+wrstr get ly 3
+end
+fn libtext to void
+tx = get ly 4
+cb = get ly 5
+note trap entry: MOV SP, X0; LDR X0, [SP, #24]; the shared return: when locked, LDR X16, [SP, #8] (the lock
+note flag); CBZ X16, +32; STR X0, [SP]; ADRP X0, ADD X0 (the lock state); ADRP X16, LDR X16 (UNLOCK's GOT
+note slot); BLR X16; LDR X0, [SP]; then restore, ADD SP, SP, #192; RET
+w32 tx 2432696351
+w32 add tx 4 4181725152
+r = add tx 8
+if ne get nv 29 0
+m = sub get nv 29 1
+w32 r 4181723120
+w32 add r 4 3019899152
+w32 add r 8 4177527776
+wradrp add r 12 stva m 0
+wraddlo add r 16 stva m 0 0
+g = gotva get nv 35
+wradrp add r 20 g 16
+wrldrlo add r 24 g 16 16
+w32 add r 28 3594453504
+w32 add r 32 4181722080
+r = add r 36
+end
+saves r true
+w32 add r 40 2432893951
+w32 add r 44 3596551104
+for k ulong get nv 3 bound 9223372036854775807
+wrwrap k tx cb
+end
+b = add get nv 0 176
+for i ulong sub get nv 8 176 bound 9223372036854775807
+put eb add cb i get ib add b i
+end
+libven cb
+end
+note each BL to an import goes to its veneer (code at cb); the veneers
+fn libven cb ulong to void
+for k ulong get nv 17 bound 9223372036854775807
+x = mul k 4
+d = get ck add x 1
+if eq get fr mul d 8 2
+v = get im add mul imof d 8 5
+w = add cb sub get ck add x 3 176
+wrb w v 2483027968
+end
+end
+for i ulong get nv 24 bound 9223372036854775807
+if ne get im add mul i 8 6 0
+wrven i
+end
+end
+end
+fn libsecs to void
+ni = get nv 24
+o = get ly 7
+for j ulong get nv 26 bound 9223372036854775807
+o = dyn o 1 get nd add mul j 3 2
+end
+if ne get nv 27 0
+o = dyn o 29 get nv 14
+end
+o = dyn o 4 get ly 0
+o = dyn o 5 get ly 3
+o = dyn o 6 get ly 2
+o = dyn o 10 get nv 2
+o = dyn o 11 24
+o = dyn o 14 get nv 13
+o = dyn o 7 get ly 12
+o = dyn o 8 mul ni 24
+o = dyn o 9 24
+o = dyn o 0 0
+wrbytes get ly 9 t_shs
+put nv 16 0
+wrsh 1 1 5 2 get ly 0 get ly 1
+wrshl 1 2 0 8 4
+wrsh 2 7 11 2 get ly 2 mul get ly 11 24
+wrshl 2 3 1 8 24
+wrsh 3 15 3 2 get ly 3 get nv 2
+wrshl 3 0 0 1 0
+wrsh 4 23 1 6 get ly 4 sub get ly 6 get ly 4
+wrshl 4 0 0 16 0
+put nv 16 65536
+wrsh 5 29 6 3 get ly 7 get nv 37
+wrshl 5 3 0 8 16
+put nv 16 0
+wrsh 6 38 4 2 get ly 12 mul ni 24
+wrshl 6 2 0 8 24
+put nv 16 65536
+wrsh 7 48 1 3 get ly 14 mul ni 8
+wrshl 7 0 0 8 8
+wrsh 8 53 8 3 add get ly 7 get ly 15 get nv 36
+wrshl 8 0 0 64 0
+put nv 16 0
+wrsh 9 58 3 0 get ly 9 len t_shs
+wrshl 9 0 0 1 0
+end
+fn wrlib to void
+liblay
+sh = get ly 10
+ebnew add sh 640
+wrehdr 3 0 4 sh 10
+wrph 0 1 5 0 0 get ly 6
+wrph 1 1 6 get ly 7 get ly 8 add get nv 37 mul get nv 24 8
+note the RW segment's size in memory (offset 64 + 56 + 40): .dynamic, .got and the state area
+w64 160 get ly 16
+wrph 2 2 6 get ly 7 get ly 8 get nv 37
+wrph 3 1685382481 6 0 0 0
+note PT_GNU_STACK's alignment (offset 64 + 3 * 56 + 48)
+w64 280 16
+libsyms
+libtext
+libsecs
+end
+note ---- the probe executable (ET_EXEC at 4 MiB)
+note bytes of call row k's code, at most: a bufeq, bufset or reteq row 13 words (it uses 11, 7 or 13); a call row
+note its arguments (buf 2 words, bufword 3, a value 4; a stack argument 1 more for its STR, and SUB SP and ADD SP
+note when there is one) and 8
+fn callsz k ulong to ulong
+b = mul k CLW
+if ne get cl add b 24 0
+ret 52
+end
+na = get cl add b 3
+n = ulong 0
+for j ulong na bound 10
+c = get cl add add b 14 j
+if eq c 1
+n = add n 2
+else
+if eq c 2
+n = add n 3
+else
+n = add n 4
+end
+end
+if ge j 8
+n = add n 1
+end
+end
+if gt na 8
+n = add n 2
+end
+ret mul add n 8 4
+end
+note the probe layout in ly: 0 .hash, 1 its bytes, 2 .dynsym, 3 .dynstr, 4 the relocations, 5 the exit block
+note (code), 6 the end of the RX segment, 7 the RW segment's file offset, 8 its address minus the base, 9 the
+note file's length, 17 the buffer's size; the base address is 4 MiB; RW holds .dynamic (192 bytes), the GOT, then
+note the buffer
+const PBASE ulong 4194304
+note the arguments of call row k from offset p (buf: ADRP and ADD of the buffer; bufword: then LDR of its first
+note word): arguments 1..8 into x0..x7; arguments 9 and 10 into x17, then STR X17, [SP, #0 or #8] below SUB SP,
+note SP, #16; the next offset
+fn wrargs k ulong p ulong to ulong
+b = mul k CLW
+na = get cl add b 3
+if gt na 8
+w32 p 3506455551
+p = add p 4
+end
+for j ulong na bound 10
+r = j
+if ge j 8
+r = 17
+end
+p = wrarg p b j r
+if ge j 8
+w32 p or 4177527793 shl sub j 8 10
+p = add p 4
+end
+end
+ret p
+end
+note argument j of the call row at cl word b into xr at p; the next offset
+fn wrarg p ulong b ulong j ulong r ulong to ulong
+bf = add add get ly 8 192 mul get nv 4 8
+c = get cl add add b 14 j
+if ne c 0
+ret wrbuf p add bf get cl add add b 4 j r c
+end
+ret wrval p get cl add add b 4 j r
+end
+note MOVZ/MOVK of v into xj at p; the next offset
+fn wrval p ulong v ulong j ulong to ulong
+for h ulong 4
+u = shr v mul h 16
+wrmov add p mul h 4 h u j
+end
+ret add p 16
+end
+note argument j as the buffer's address + N (c 1) or its first word (c 2) at p (ADRP; ADD; LDR); the next offset
+fn wrbuf p ulong bf ulong j ulong c ulong to ulong
+wradrp p bf j
+wraddlo add p 4 bf j j
+if eq c 2
+w32 add p 8 or 4181721088 or shl j 5 j
+ret add p 12
+end
+ret add p 8
+end
+note call row k at offset p (LDR X16, GOT[k]; BLR X16; ADD SP, SP, #16 after stack arguments; X16 = expect; CMP
+note W0, W16; B.EQ +12; MOVZ X0, #k+1; B exit), its bufeq (X16 = buffer + OFF; LDR X16, [X16]; X17 = VALUE; CMP
+note X16, X17; B.EQ +12; MOVZ X0, #k+1; B exit), bufset (X16 = buffer + OFF; X17 = VALUE; STR X17, [X16]) or
+note reteq (X17 = OFF; LDR X16, [X0, X17]; X17 = VALUE; CMP and exit as bufeq); the next offset
+fn wrcall1 k ulong p ulong to ulong
+tx = get ly 5
+b = mul k CLW
+kd = get cl add b 24
+if ne kd 0
+if eq kd 3
+p = wrval p get cl add b 4 17
+w32 p 4168181776
+p = add p 4
+else
+bf = add add add get ly 8 192 mul get nv 4 8 get cl add b 4
+p = wrbuf p bf 16 1
+end
+if eq kd 2
+p = wrval p get cl add b 5 17
+w32 p 4177527313
+ret add p 4
+end
+if eq kd 1
+w32 p 4181721616
+p = add p 4
+end
+p = wrval p get cl add b 5 17
+w32 p 3943760415
+ret wrfail k add p 4
+end
+p = wrargs k p
+wrldr p add add get ly 8 192 mul k 8
+w32 add p 4 3594453504
+p = add p 8
+if gt get cl add b 3 8
+w32 p 2432713727
+p = add p 4
+end
+e = get cl add b 2
+if gt e 4294967295
+ret p
+end
+wrmov p 0 e 16
+wrmov add p 4 1 shr e 16 16
+w32 add p 8 1796210719
+ret wrfail k add p 12
+end
+note B.EQ +12; MOVZ X0, #k+1 (at most 100); B exit at p; the next offset
+fn wrfail k ulong p ulong to ulong
+w32 p 1409286240
+x = add k 1
+if gt x 100
+x = 100
+end
+wrmov add p 4 0 x 0
+wrb add p 8 get ly 5 335544320
+ret add p 12
+end
+note CMP-equal check then exit 250 (B.EQ +12; MOVZ X0, #250; B exit) at p; the next offset
+fn chk250 p ulong cmp ulong to ulong
+w32 p cmp
+w32 add p 4 1409286240
+w32 add p 8 3531611968
+wrb add p 12 get ly 5 335544320
+ret add p 16
+end
+fn calllay to void
+nc = get nv 4
+dsinit
+put nv 13 dsib get nv 5 get nv 6
+put nv 14 dstx t_origin
+r = enlarge cd add nc 1
+if lt r 0
+die e_mem 3
+end
+for k ulong nc bound 9223372036854775807
+b = mul k CLW
+put cd k dsib get cl b get cl add b 1
+end
+ns = add nc 1
+note .hash after the interpreter path and its NUL at 344, aligned to 8
+put ly 0 al8 add 345 len t_interp
+put ly 1 mul add nbk nc add ns 2 4
+put ly 2 al8 add get ly 0 get ly 1
+put ly 3 add get ly 2 mul ns 24
+put ly 4 al8 add get ly 3 get nv 2
+put ly 5 al16 add get ly 4 mul nc 24
+note exit block 8, register setup 76, the calls, register checks 10 * 16 + 8 * 20 + 4 + 16, exit 0 8
+cs = ulong 432
+for k ulong nc bound 9223372036854775807
+cs = add cs callsz k
+end
+put ly 6 add get ly 5 cs
+put ly 7 al16 get ly 6
+put ly 8 add get ly 7 65536
+note ly 17 the buffer's size: 4096 bytes past the largest offset a row names, a multiple of 16
+put ly 17 al16 add get nv 39 4096
+put ly 9 add add add get ly 7 192 mul nc 8 get ly 17
+end
+fn callsyms to void
+nc = get nv 4
+wrhash get ly 0 nc false
+for k ulong nc bound 9223372036854775807
+o = add get ly 2 mul add k 1 24
+w32 o get cd k
+w8 add o 4 18
+end
+wrstr get ly 3
+for k ulong nc bound 9223372036854775807
+o = add get ly 4 mul k 24
+w64 o add PBASE add add get ly 8 192 mul k 8
+w64 add o 8 or shl add k 1 32 1025
+end
+note the buffer is in the file, every byte 0xA5, so a write of zeros or of a value past an output shows
+bo = add add get ly 7 192 mul nc 8
+for i ulong get ly 17 bound 9223372036854775807
+w8 add bo i 165
+end
+end
+fn calltext to void
+tx = get ly 5
+note exit: MOVZ X8, #94; SVC #0 (exit_group with X0)
+w32 tx 3531606984
+w32 add tx 4 3556769793
+note entry: MOVZ X19..X27 with their numbers; MOV X28, SP; MOVZ X29, #29; FMOV D8..D15 from X19..X26
+p = add tx 8
+for i ulong 9
+r = add 19 i
+wrmov add p mul i 4 0 r r
+end
+w32 add p 36 2432697340
+wrmov add p 40 0 29 29
+for i ulong 8
+w32 add add p 44 mul i 4 or 2657550336 or shl add 19 i 5 add 8 i
+end
+p = add p 76
+for k ulong get nv 4 bound 9223372036854775807
+p = wrcall1 k p
+end
+note CMP Xr, #r for r 19..27 and 29; FMOV X16, Dd and CMP X16, #(d + 11) for d 8..15; MOV X16, SP;
+note CMP X16, X28; MOVZ X0, #0; B exit
+for i ulong 9
+r = add 19 i
+c = or 4043309087 or shl r 10 shl r 5
+p = chk250 p c
+end
+r = ulong 29
+p = chk250 p or 4043309087 or shl r 10 shl r 5
+for i ulong 8
+w32 p or 2657484816 shl add 8 i 5
+p = chk250 add p 4 or 4043309599 shl add 19 i 10
+end
+w32 p 2432697328
+p = chk250 add p 4 3944481311
+w32 p 3531603968
+wrb add p 4 tx 335544320
+end
+fn calldyn to void
+nc = get nv 4
+o = dyn get ly 7 1 get nv 13
+o = dyn o 29 get nv 14
+o = dyn o 4 add PBASE get ly 0
+o = dyn o 5 add PBASE get ly 3
+o = dyn o 6 add PBASE get ly 2
+o = dyn o 10 get nv 2
+o = dyn o 11 24
+o = dyn o 7 add PBASE get ly 4
+o = dyn o 8 mul nc 24
+o = dyn o 9 24
+o = dyn o 30 8
+o = dyn o 0 0
+end
+fn wrcall to void
+calllay
+tot = get ly 9
+ebnew tot
+dof = get ly 7
+dva = add PBASE get ly 8
+wrehdr 2 add add PBASE get ly 5 8 5 0 0
+wrph 0 3 4 344 add PBASE 344 27
+wrph 1 1 5 0 PBASE get ly 6
+wrph 2 1 6 dof dva sub tot dof
+wrph 3 2 6 dof dva 192
+wrph 4 1685382481 6 0 0 0
+note PT_GNU_STACK's alignment (offset 64 + 4 * 56 + 48)
+w64 336 16
+wrbytes 344 t_interp
+callsyms
+calltext
+calldyn
+end
+fn main to int
+if lt argcnt 2
+die e_usage 2
+end
+if argis 1 m_lib
+if ne argcnt 5
+die e_usage 2
+end
+put nv 0 ldf 2 0
+put nv 1 ldf 3 get nv 0
+parse
+objparse
+wrlib
+save 4 int 420
+ret 0
+end
+if argis 1 m_call
+if ne argcnt 4
+die e_usage 2
+end
+put nv 0 ldf 2 0
+put nv 1 get nv 0
+parse
+wrcall
+save 3 int 493
+ret 0
+end
+die e_usage 2
+ret 2
+end

@@ -1,0 +1,5459 @@
+note SPDX-License-Identifier: MIT
+note Copyright (c) 2026 Drake Stapleton <drake@aienos.com>
+note Qwen 3.6 35B-A3B FP8 high-speed SM121 SASS emitter (pipelined scoreboards, LDG.E.128/64,
+note SMEM x + LUT staging, block-128x128 FP8 GEMV & grouped-8 MoE, BF16 GDN state, Split-K HD256 attn).
+note Compose after om/encoder/bw_enc_sm121.om.
+const QZ ulong 255
+global q36Pc ulong 1
+global q36Guard ulong 1
+global q36Buf ulong 16384
+
+fn qcw st ulong wb ulong rbar ulong wt ulong yld ulong to ulong
+a = or shl st 9 shl yld 13
+b = or shl wb 14 shl rbar 17
+ret or or a b shl wt 20
+end
+
+fn qAlu1 to ulong
+ret qcw 2 7 7 0 0
+end
+fn qAlu3 to ulong
+ret qcw 3 7 7 0 0
+end
+fn qAlu4 to ulong
+ret qcw 6 7 7 0 0
+end
+fn qCmp to ulong
+ret qcw 14 7 7 0 0
+end
+fn qLd to ulong
+ret qcw 2 0 1 0 1
+end
+fn qLdW1 to ulong
+ret qcw 2 0 1 2 1
+end
+fn qLdB2 to ulong
+ret qcw 2 2 1 0 1
+end
+fn qSt to ulong
+ret qcw 4 7 1 0 1
+end
+fn qW0 to ulong
+ret qcw 6 7 7 1 0
+end
+fn qW1 to ulong
+ret qcw 6 7 7 2 0
+end
+fn qW2 to ulong
+ret qcw 6 7 7 4 0
+end
+fn qWall to ulong
+ret qcw 6 7 7 7 0
+end
+fn qShfl to ulong
+ret qcw 4 0 7 0 1
+end
+fn qMufu to ulong
+ret qcw 4 0 7 0 1
+end
+fn qSafe to ulong
+ret qcw 6 7 7 7 0
+end
+
+fn qEmitRaw o edit ulong 16 atPc ulong to void
+w = new ulong 4 0
+op = get o 0
+if eq op 71
+rD = and get o 1 255
+rA = and get o 2 255
+rB = and get o 3 255
+rC = and get o 4 255
+imm = get o 6
+rSa = and imm 255
+rSb = and shr imm 8 255
+p = ulong 7
+if ne get q36Guard 0 0
+if eq get q36Guard 0 2
+p = ulong 8
+else
+p = ulong 0
+end
+end
+put q36Guard 0 0
+put w 0 or or or 0x047a shl p 12 shl rD 16 shl rA 24
+put w 1 or or or 0x70000000 rB shl rSa 8 shl rSb 20
+put w 2 or 0x3e00 rC
+put w 3 get o 7
+base = mul atPc 4
+for i ulong 4
+put q36Buf add base i get w i
+end
+ret
+end
+native = op
+if or eq op 65 eq op 66
+native = ulong 61
+end
+if or eq op 67 eq op 68
+native = ulong 12
+end
+if or eq op 69 eq op 70
+native = ulong 40
+end
+put o 0 native
+if ne get q36Guard 0 0
+put o 9 1
+end
+if eq get q36Guard 0 2
+put o 10 1
+end
+put q36Guard 0 0
+if ne get o 2 QZ
+put o 12 1
+end
+if ne get o 3 QZ
+put o 13 1
+end
+if ne enc1 o w 0
+exit 3
+end
+if eq op 65
+put w 2 or 0x04807000 and get o 4 255
+end
+if eq op 66
+put w 2 0x042070ff
+end
+if eq op 67
+put w 2 sub get w 2 0x800
+end
+if eq op 68
+put w 2 sub get w 2 0x400
+end
+if eq op 69
+put w 2 0xc00
+end
+if eq op 70
+put w 2 0x2000
+end
+base = mul atPc 4
+for i ulong 4
+put q36Buf add base i get w i
+end
+end
+
+fn qic op ulong dst ulong a ulong b ulong imm ulong ctrl ulong to void
+o = new ulong 16 0
+put o 0 op
+put o 1 dst
+put o 2 a
+put o 3 b
+put o 4 QZ
+put o 5 4
+put o 6 and imm 0xffffffff
+put o 7 ctrl
+pc = get q36Pc 0
+qEmitRaw o pc
+put q36Pc 0 add pc 1
+end
+
+fn qic4 op ulong dst ulong a ulong b ulong c ulong ctrl ulong to void
+o = new ulong 16 0
+put o 0 op
+put o 1 dst
+put o 2 a
+put o 3 b
+put o 4 c
+put o 5 4
+put o 6 0
+put o 7 ctrl
+pc = get q36Pc 0
+qEmitRaw o pc
+put q36Pc 0 add pc 1
+end
+
+fn qicImm op ulong dst ulong a ulong c ulong imm ulong ctrl ulong to void
+o = new ulong 16 0
+put o 0 op
+put o 1 dst
+put o 2 a
+put o 3 QZ
+put o 4 c
+put o 5 4
+put o 6 and imm 0xffffffff
+put o 7 ctrl
+pc = get q36Pc 0
+qEmitRaw o pc
+put q36Pc 0 add pc 1
+end
+
+fn qQmmaSf d ulong a ulong b ulong saSb ulong ctrl ulong to void
+o = new ulong 16 0
+put o 0 71
+put o 1 d
+put o 2 a
+put o 3 b
+put o 4 d
+put o 5 4
+put o 6 and saSb 65535
+put o 7 ctrl
+pc = get q36Pc 0
+qEmitRaw o pc
+put q36Pc 0 add pc 1
+end
+
+fn qBraFwd gd ulong to ulong
+pos = get q36Pc 0
+put q36Guard 0 gd
+qic 46 QZ QZ QZ 0 qAlu4
+ret pos
+end
+
+fn qPatch pos ulong gd ulong to void
+o = new ulong 16 0
+put o 0 46
+put o 1 QZ
+put o 2 QZ
+put o 3 QZ
+put o 4 QZ
+put o 5 4
+put o 6 and sub get q36Pc 0 pos 0xffffffff
+put o 7 qAlu4
+put q36Guard 0 gd
+qEmitRaw o pos
+end
+
+fn qBssy to ulong
+pos = get q36Pc 0
+qic 54 QZ QZ QZ 2 qSafe
+ret pos
+end
+
+fn qBsync bpos ulong to void
+qic 55 QZ QZ QZ 0 qSafe
+o = new ulong 16 0
+put o 0 54
+put o 1 QZ
+put o 2 QZ
+put o 3 QZ
+put o 4 QZ
+put o 5 4
+put o 6 and sub get q36Pc 0 bpos 0xffffffff
+put o 7 qSafe
+qEmitRaw o bpos
+end
+
+fn qLit d ulong x ulong to void
+qic 2 d QZ QZ x qAlu4
+end
+
+fn qNum d ulong x f32 to void
+qLit d ulong bitcast uint x
+end
+
+fn qMad d ulong a ulong s ulong c ulong to void
+qicImm 8 d a c s qAlu4
+end
+
+fn qMadReg d ulong a ulong b ulong c ulong to void
+qic4 8 d a b c qAlu4
+end
+
+fn qIadd d ulong a ulong b ulong to void
+qic 14 d a b 0 qAlu4
+end
+
+fn qParam d ulong off ulong to void
+qic 4 d QZ QZ add 896 off qcw 4 0 7 0 1
+qic 0 QZ QZ QZ 0 qW0
+end
+
+fn qStart ptrs ulong to void
+qic 7 4 QZ QZ 856 qcw 4 2 7 0 1
+for i ulong ptrs
+qic 5 mul i 2 QZ QZ add 896 mul i 8 qcw 4 0 7 0 1
+end
+qic 3 14 QZ QZ 33 qcw 4 0 7 0 1
+qic 3 15 QZ QZ 37 qcw 4 0 7 0 1
+qic 3 18 QZ QZ 38 qcw 4 0 7 0 1
+qic 3 19 QZ QZ 39 qcw 4 0 7 0 1
+qic 0 QZ QZ QZ 0 qWall
+end
+
+fn qBar to void
+qic 0 QZ QZ QZ 0 qWall
+qic 48 QZ QZ QZ 0 qSafe
+end
+
+fn qWarpRedSum acc ulong tmp ulong startDelta ulong to void
+d = startDelta
+while ge d 1 bound 5
+qic 42 tmp acc QZ d qShfl
+qic 30 acc acc tmp 0 qW0
+d = shr d 1
+end
+end
+
+fn qWarpBflySum acc ulong tmp ulong to void
+d = ulong 16
+while ge d 1 bound 5
+qic 60 tmp acc QZ d qShfl
+qic 30 acc acc tmp 0 qW0
+d = shr d 1
+end
+end
+
+fn qWarpBflyMax acc ulong tmp ulong to void
+d = ulong 16
+while ge d 1 bound 5
+qic 60 tmp acc QZ d qShfl
+qic 37 acc acc tmp 0 qW0
+d = shr d 1
+end
+end
+
+fn qExp d ulong a ulong l2e ulong to void
+qic 32 d a l2e 0 qAlu4
+qic 47 d d QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+end
+
+fn qSig d ulong a ulong nl2e ulong one ulong to void
+qExp d a nl2e
+qic 30 d d one 0 qAlu4
+qic 40 d d QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+end
+
+fn q36Done to void
+qic 0 QZ QZ QZ 0 qWall
+qic 45 QZ QZ QZ 0 qSafe
+while or lt get q36Pc 0 32 ne rem get q36Pc 0 8 0 bound 2048
+qic 0 QZ QZ QZ 0 qSafe
+end
+w = new ulong 4 0
+cnt = get q36Pc 0
+for i ulong cnt bound 2048
+base = mul i 4
+for j ulong 4
+put w j get q36Buf add base j
+end
+q36Write w
+end
+end
+
+note =========================================================================
+note a (0): bf16_gemv_fast -- packed BF16 streaming GEMV (LDG.E.128, SMEM x, 32 rows/CTA)
+note Args: W_bf16[N,K] (R0:1), x[K] (R2:3), y[N] (R4:5), K (24), N (28).
+note Grid: (ceil(N/32), 1, 1), Block: 256, SMEM: 16384 (K <= 4096, K % 256 == 0).
+note =========================================================================
+fn qBf16MacWord wBase ulong xLo ulong xHi ulong to void
+for r ulong 4
+qicImm 8 add 52 r add wBase mul r 4 QZ 65536 qAlu1
+end
+qic 0 QZ QZ QZ 0 qAlu1
+for r ulong 4
+qic4 33 add 48 r add 52 r xLo add 48 r qAlu1
+end
+for r ulong 4
+qic 18 add 52 r add wBase mul r 4 QZ 0xffff0000 qAlu1
+end
+qic 0 QZ QZ QZ 0 qAlu1
+for r ulong 4
+qic4 33 add 48 r add 52 r xHi add 48 r qAlu1
+end
+end
+
+fn qBf16GemvFast to void
+qBf16Stage 256
+qBf16Dot 32 256
+qBf16Reduce 4
+end
+
+fn qBf16Stage lanes ulong to void
+qStart 3
+qParam 6 24
+qParam 7 28
+qLit 56 0
+qLit 57 lanes
+mStage = get q36Pc 0
+qIadd 52 56 14
+qicImm 9 16 52 2 4 qW1
+qic 11 53 16 QZ 0 qLd
+qMad 54 52 4 QZ
+qic 0 QZ QZ QZ 0 qW0
+qic 50 QZ 54 53 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qIadd 56 56 57
+qic 28 QZ 56 6 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mStage get q36Pc 0 qAlu4
+qBar
+end
+
+fn qBf16Dot rows ulong stepK ulong to void
+qic 17 10 14 QZ 5 qAlu4
+qic 18 11 14 QZ 31 qAlu4
+qMad 8 15 rows QZ
+qMad 8 10 4 8
+qMad 9 6 2 QZ
+qLit 59 0xffffffff
+qIadd 59 7 59
+qMad 55 11 16 QZ
+for r ulong 4
+qLit 52 r
+qIadd 52 8 52
+qic 28 QZ 52 7 0 qCmp
+put q36Guard 0 1
+qMad 52 59 1 QZ
+qMadReg 53 52 9 55
+qicImm 9 add 16 mul r 2 53 0 1 qAlu4
+end
+qMad 12 11 32 QZ
+qic 17 13 6 QZ 8 qAlu4
+for r ulong 4
+qNum add 48 r 0.0f32
+end
+qLit 56 0
+qLit 57 1
+qLit 58 mul stepK 4
+mLoop = get q36Pc 0
+qic 57 24 16 QZ 0 qLdW1
+qic 57 28 18 QZ 0 qLd
+qic 57 32 20 QZ 0 qLd
+qic 57 36 22 QZ 0 qLd
+qic 58 40 12 QZ 0 qLd
+qic 58 44 12 QZ 16 qLd
+qic 0 QZ QZ QZ 0 qW0
+qBf16MacWord 24 40 41
+qBf16MacWord 25 42 43
+qBf16MacWord 26 44 45
+qBf16MacWord 27 46 47
+qic 0 QZ QZ QZ 0 qW1
+for r ulong 4
+qicImm 9 add 16 mul r 2 57 add 16 mul r 2 mul stepK 2 qAlu1
+end
+qic 14 12 12 58 0 qAlu1
+qic 14 56 56 57 0 qAlu4
+qic 28 QZ 56 13 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mLoop get q36Pc 0 qAlu4
+end
+
+fn qBf16Reduce count ulong to void
+for r ulong count bound 4
+qWarpRedSum add 48 r 52 16
+end
+qLit 57 1
+qic 28 QZ 11 57 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+for r ulong count bound 4
+qLit 52 r
+qIadd 52 8 52
+qic 28 QZ 52 7 0 qCmp
+sk = qBraFwd 1
+qicImm 9 16 52 4 4 qAlu4
+qic 12 QZ 16 add 48 r 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch sk 1
+end
+end
+
+note =========================================================================
+note Shared FP8 E4M3FN 8-byte batched LUT MAC helper (used by b & c)
+note Unpacks 4 bytes from w0 (row 0) + 4 bytes from w1 (row 1), 8x LDS from SMEM[0..1023],
+note accumulates into R50 (row 0) and R51 (row 1).
+note =========================================================================
+fn qFp8QuadMac w0 ulong w1 ulong xBase ulong to void
+qic 18 0 w0 QZ 255 qAlu1
+qic 18 4 w1 QZ 255 qAlu1
+for j ulong 3
+bIdx = add j 1
+sh = mul bIdx 8
+qic 17 bIdx w0 QZ sh qAlu1
+qic 17 add 4 bIdx w1 QZ sh qAlu1
+end
+for j ulong 3
+bIdx = add j 1
+qic 18 bIdx bIdx QZ 255 qAlu1
+qic 18 add 4 bIdx add 4 bIdx QZ 255 qAlu1
+end
+for i ulong 8
+qicImm 8 i i QZ 4 qAlu1
+end
+qic 49 8 0 QZ 0 qLd
+qic 49 9 1 QZ 0 qLd
+qic 49 22 2 QZ 0 qLd
+qic 49 52 3 QZ 0 qLd
+qic 49 53 4 QZ 0 qLd
+qic 49 54 5 QZ 0 qLd
+qic 49 55 6 QZ 0 qLd
+qic 49 56 7 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic4 33 50 8 xBase 50 qAlu3
+qic4 33 51 53 xBase 51 qAlu3
+qic4 33 50 9 add xBase 1 50 qAlu3
+qic4 33 51 54 add xBase 1 51 qAlu3
+qic4 33 50 22 add xBase 2 50 qAlu3
+qic4 33 51 55 add xBase 2 51 qAlu3
+qic4 33 50 52 add xBase 3 50 qAlu3
+qic4 33 51 56 add xBase 3 51 qAlu3
+end
+
+note =========================================================================
+note b (1): fp8_b128_gemv_fast -- streaming FP8 E4M3FN block-128x128 GEMV
+note Args: x[K] (R0:1), W_fp8[N,K] (R2:3), S_f32[N/128,K/128] (R4:5), lut[256] (R6:7), C[N] (R8:9), K (40), N (44).
+note Grid: (ceil(N/32), 1, 1), Block: 256, SMEM: 17472 (1088 LUT + 16384 x). K % 128 == 0, K <= 4096.
+note Half-warp (16 lanes) x 8 weights/lane = 128 elements = 1 exact block-128 scale per iteration!
+note =========================================================================
+fn qFp8B128GemvFast to void
+qFp8Stage 256 1088
+qFp8Dot 32 512 1088
+qFp8Reduce 16
+end
+
+fn qFp8Stage lanes ulong lutBytes ulong to void
+qStart 5
+qParam 20 40
+qParam 21 44
+note Stage 256-entry LUT into SMEM[0..1023]
+qicImm 9 16 14 6 4 qW1
+qic 11 52 16 QZ 0 qLd
+qMad 53 14 4 QZ
+qic 0 QZ QZ QZ 0 qW0
+qic 50 QZ 53 52 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+note Stage x[K] into SMEM[1088 .. 1088 + 4*K]
+qLit 56 0
+qLit 57 lanes
+qLit 58 lutBytes
+mSx = get q36Pc 0
+qIadd 52 56 14
+bX = qBssy
+qic 28 QZ 52 20 0 qCmp
+skX = qBraFwd 1
+qicImm 9 16 52 0 4 qW1
+qic 11 54 16 QZ 0 qLd
+qMad 53 52 4 58
+qic 0 QZ QZ QZ 0 qW0
+qic 50 QZ 53 54 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skX 1
+qBsync bX
+qIadd 56 56 57
+qic 28 QZ 56 20 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mSx get q36Pc 0 qAlu4
+qBar
+end
+
+fn qFp8Dot rows ulong stepK ulong lutBytes ulong to void
+note 32-lane full-warp 4-row LDG.E.128 geometry: warp = tid >> 5 (0..7), lane = tid & 31 (0..31)
+qic 17 52 14 QZ 5 qAlu4
+qic 18 53 14 QZ 31 qAlu4
+qMad 56 15 rows QZ
+qMad 56 52 4 56
+qic 28 QZ 56 21 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+qicImm 9 10 56 8 4 qAlu4
+qic 17 52 20 QZ 7 qAlu4
+qic 17 55 56 QZ 7 qAlu4
+qic 17 58 53 QZ 3 qAlu4
+qMadReg 55 55 52 58
+qicImm 9 12 55 4 4 qAlu4
+qLit 59 lutBytes
+qMad 57 53 64 59
+qic 17 58 20 QZ 9 qAlu4
+qicImm 8 52 20 QZ 1 qAlu4
+qMad 55 53 16 QZ
+qMadReg 55 56 52 55
+qicImm 9 14 55 2 1 qAlu4
+qIadd 55 55 52
+qicImm 9 16 55 2 1 qAlu4
+qIadd 55 55 52
+qicImm 9 18 55 2 1 qAlu4
+qIadd 55 55 52
+qicImm 9 20 55 2 1 qAlu4
+qNum 48 0.0f32
+qNum 49 0.0f32
+qNum 60 0.0f32
+qNum 61 0.0f32
+qic 57 24 14 QZ 0 qLdB2
+qic 57 28 16 QZ 0 qLdB2
+qic 57 32 18 QZ 0 qLdB2
+qic 57 36 20 QZ 0 qLdB2
+qic 11 23 12 QZ 0 qLdB2
+mLoop = get q36Pc 0
+qic 58 40 57 QZ 0 qLd
+qic 58 44 57 QZ 16 qLd
+qic 0 QZ QZ QZ 0 qcw 6 7 7 5 0
+qicImm 8 59 23 QZ 1 qAlu4
+qNum 50 0.0f32
+qNum 51 0.0f32
+qFp8QuadMac 24 28 40
+qFp8QuadMac 25 29 44
+qic4 33 48 50 59 48 qAlu3
+qic4 33 49 51 59 49 qAlu4
+qNum 50 0.0f32
+qNum 51 0.0f32
+qFp8QuadMac 32 36 40
+qFp8QuadMac 33 37 44
+qic4 33 60 50 59 60 qAlu3
+qic4 33 61 51 59 61 qAlu4
+qic 58 40 57 QZ 32 qLd
+qic 58 44 57 QZ 48 qLd
+qic 0 QZ QZ QZ 0 qW0
+qNum 50 0.0f32
+qNum 51 0.0f32
+qFp8QuadMac 26 30 40
+qFp8QuadMac 27 31 44
+qic4 33 48 50 59 48 qAlu3
+qic4 33 49 51 59 49 qAlu4
+qNum 50 0.0f32
+qNum 51 0.0f32
+qFp8QuadMac 34 38 40
+qFp8QuadMac 35 39 44
+qic 0 QZ QZ QZ 0 qcw 6 7 7 6 0
+qLit 52 1
+qicImm 9 14 52 14 stepK qAlu1
+qicImm 9 16 52 16 stepK qAlu1
+qicImm 9 18 52 18 stepK qAlu1
+qicImm 9 20 52 20 stepK qAlu1
+qicImm 9 12 52 12 16 qAlu4
+qLit 52 0xffffffff
+qIadd 58 58 52
+qLit 52 0
+bPref = qBssy
+qic 28 QZ 52 58 0 qCmp
+skPref = qBraFwd 1
+qic 57 24 14 QZ 0 qLdB2
+qic 57 28 16 QZ 0 qLdB2
+qic 57 32 18 QZ 0 qLdB2
+qic 57 36 20 QZ 0 qLdB2
+qic 11 23 12 QZ 0 qLdB2
+qPatch skPref 1
+qBsync bPref
+qic4 33 60 50 59 60 qAlu3
+qic4 33 61 51 59 61 qAlu4
+qLit 52 mul stepK 4
+qIadd 57 57 52
+qLit 52 0
+qic 28 QZ 52 58 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mLoop get q36Pc 0 qAlu4
+end
+
+fn qFp8Reduce half ulong to void
+qWarpRedSum 48 52 half
+qWarpRedSum 49 52 half
+qWarpRedSum 60 52 half
+qWarpRedSum 61 52 half
+qic 3 14 QZ QZ 33 qcw 4 0 7 0 1
+qic 0 QZ QZ QZ 0 qW0
+qic 18 52 14 QZ 31 qAlu4
+qLit 53 1
+qic 28 QZ 52 53 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+qic 12 QZ 10 48 0 qSt
+qic 12 QZ 10 49 4 qSt
+qic 12 QZ 10 60 8 qSt
+qic 12 QZ 10 61 12 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+
+note =========================================================================
+note c (2): fp8_b128_grouped8_fast -- 1-launch 8-expert FP8 block-128x128 GEMV
+note Args: x (R0:1), W_pool[256,N,K] (R2:3), S_pool[256,N/128,K/128] (R4:5),
+note       ids[8] (R6:7), lut[256] (R8:9), C[8,N] (R10:11), K (48), N (52), x_stride (56).
+note Grid: (ceil(N/32), 8, 1), Block: 256, SMEM: 17472. K % 128 == 0, N % 128 == 0.
+note =========================================================================
+fn qFp8B128Grouped8Fast to void
+qStart 6
+qParam 20 48
+qParam 21 52
+qParam 22 56
+qicImm 9 16 14 8 4 qW1
+qic 11 52 16 QZ 0 qLd
+qMad 53 14 4 QZ
+qic 0 QZ QZ QZ 0 qW0
+qic 50 QZ 53 52 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qMadReg 55 18 22 QZ
+qLit 56 0
+qLit 57 256
+qLit 58 1088
+mSx = get q36Pc 0
+qIadd 52 56 14
+bX = qBssy
+qic 28 QZ 52 20 0 qCmp
+skX = qBraFwd 1
+qIadd 53 55 52
+qicImm 9 16 53 0 4 qW1
+qic 11 54 16 QZ 0 qLd
+qMad 53 52 4 58
+qic 0 QZ QZ QZ 0 qW0
+qic 50 QZ 53 54 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skX 1
+qBsync bX
+qIadd 56 56 57
+qic 28 QZ 56 20 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mSx get q36Pc 0 qAlu4
+qBar
+note Load expert ID = ids[blockIdx.y] into R23
+qicImm 9 16 18 6 4 qAlu4
+qic 11 23 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 17 52 14 QZ 4 qAlu4
+qic 18 39 14 QZ 15 qAlu4
+qMad 36 15 32 QZ
+qMad 36 52 2 36
+qLit 59 0xffffffff
+qIadd 59 21 59
+qic 17 13 20 QZ 7 qAlu4
+qMadReg 54 23 21 QZ
+qic 17 37 21 QZ 7 qAlu4
+qMadReg 37 23 37 QZ
+qMad 58 39 8 QZ
+note Row 0
+qMad 52 36 1 QZ
+qic 28 QZ 52 21 0 qCmp
+put q36Guard 0 1
+qMad 52 59 1 QZ
+qIadd 53 54 52
+qMadReg 32 53 20 58
+qicImm 9 24 32 2 1 qAlu4
+qic 17 35 52 QZ 7 qAlu4
+qIadd 35 37 35
+qMadReg 32 35 13 QZ
+qicImm 9 28 32 4 4 qAlu4
+note Row 1
+qLit 52 1
+qIadd 52 36 52
+qic 28 QZ 52 21 0 qCmp
+put q36Guard 0 1
+qMad 52 59 1 QZ
+qIadd 53 54 52
+qMadReg 32 53 20 58
+qicImm 9 26 32 2 1 qAlu4
+qic 17 35 52 QZ 7 qAlu4
+qIadd 35 37 35
+qMadReg 32 35 13 QZ
+qicImm 9 30 32 4 4 qAlu4
+qLit 59 1088
+qMad 32 39 32 59
+qNum 48 0.0f32
+qNum 49 0.0f32
+qLit 58 512
+qLit 57 1
+qLit 34 0
+mLoop = get q36Pc 0
+qic 56 16 24 QZ 0 qLdW1
+qic 56 52 26 QZ 0 qLd
+qic 11 35 28 QZ 0 qLd
+qic 11 37 30 QZ 0 qLd
+qic 58 40 32 QZ 0 qLd
+qic 58 44 32 QZ 16 qLd
+qic 0 QZ QZ QZ 0 qW0
+qicImm 8 60 16 QZ 1 qAlu1
+qicImm 8 61 17 QZ 1 qAlu1
+qicImm 8 59 52 QZ 1 qAlu1
+qicImm 8 38 53 QZ 1 qAlu1
+qNum 50 0.0f32
+qNum 51 0.0f32
+qFp8QuadMac 60 59 40
+qFp8QuadMac 61 38 44
+qic4 33 48 50 35 48 qAlu3
+qic4 33 49 51 37 49 qAlu4
+qic 0 QZ QZ QZ 0 qW1
+qicImm 9 24 57 24 128 qAlu1
+qicImm 9 26 57 26 128 qAlu1
+qicImm 9 28 57 28 4 qAlu1
+qicImm 9 30 57 30 4 qAlu1
+qic 14 32 32 58 0 qAlu1
+qic 14 34 34 57 0 qAlu4
+qic 28 QZ 34 13 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mLoop get q36Pc 0 qAlu4
+qWarpRedSum 48 52 8
+qWarpRedSum 49 52 8
+qLit 57 1
+qic 28 QZ 39 57 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+qMadReg 54 18 21 QZ
+qic 28 QZ 36 21 0 qCmp
+sk0 = qBraFwd 1
+qIadd 53 54 36
+qicImm 9 16 53 10 4 qAlu4
+qic 12 QZ 16 48 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch sk0 1
+qLit 52 1
+qIadd 36 36 52
+qic 28 QZ 36 21 0 qCmp
+sk1 = qBraFwd 1
+qIadd 53 54 36
+qicImm 9 16 53 10 4 qAlu4
+qic 12 QZ 16 49 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch sk1 1
+end
+
+note =========================================================================
+note d (3): router_top8_256_fast -- 1-launch 256-expert Softmax + Top-8 + Renormalize
+note Args: logits[256] (R0:1), ids[8] (R2:3), wts[8] (R4:5).
+note Grid: (1, 1, 1), Block: 256, SMEM: 2048 (scores[256] at 0, scratch[8] at 1024).
+note =========================================================================
+fn qRouterTop8Fast to void
+qStart 3
+note Load logits[tid] into R20
+qicImm 9 16 14 0 4 qW1
+qic 11 20 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+note Warp max -> SMEM[1024 + warp*4]
+qicImm 8 21 20 QZ 1 qAlu4
+qWarpBflyMax 21 52
+qic 17 22 14 QZ 5 qAlu4
+qic 18 23 14 QZ 31 qAlu4
+qLit 57 1
+bM = qBssy
+qic 28 QZ 23 57 0 qCmp
+skM = qBraFwd 1
+qLit 58 1024
+qMad 53 22 4 58
+qic 50 QZ 53 21 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skM 1
+qBsync bM
+qBar
+note Block max across 8 warps
+qNum 24 -1000000000.0f32
+for w ulong 8
+qLit 58 add 1024 mul w 4
+qic 49 52 58 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 37 24 24 52 0 qAlu4
+end
+note exp(logit - max) -> R25, store into SMEM[tid*4]
+qNum 55 1.4426950408889634f32
+qic 31 25 20 24 0 qAlu4
+qExp 25 25 55
+qMad 53 14 4 QZ
+qic 50 QZ 53 25 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+note Warp sum -> SMEM[1024 + warp*4]
+qicImm 8 26 25 QZ 1 qAlu4
+qWarpBflySum 26 52
+bS = qBssy
+qic 28 QZ 23 57 0 qCmp
+skS = qBraFwd 1
+qLit 58 1024
+qMad 53 22 4 58
+qic 50 QZ 53 26 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skS 1
+qBsync bS
+qBar
+note Only thread 0 selects top-8 from SMEM[0..1023] and normalizes
+qLit 57 1
+qic 28 QZ 14 57 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+note Sum 8 warp sums for softmax denominator -> R27 (invSum)
+qNum 27 0.0f32
+for w ulong 8
+qLit 58 add 1024 mul w 4
+qic 49 52 58 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 30 27 27 52 0 qAlu4
+end
+qic 40 27 27 QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+note 8-round top-8 selection; accumulate top8Sum in R28
+qNum 28 0.0f32
+qLit 30 0
+qLit 31 8
+qLit 32 1
+qLit 33 256
+qNum 34 -1.0f32
+mTop = get q36Pc 0
+qNum 35 -1.0f32
+qLit 36 0
+qLit 37 0
+mScan = get q36Pc 0
+qMad 53 37 4 QZ
+qic 49 52 53 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 34 0 52 35 0x03f04000 qCmp
+put q36Guard 0 1
+qicImm 8 35 52 QZ 1 qAlu4
+put q36Guard 0 1
+qicImm 8 36 37 QZ 1 qAlu4
+qIadd 37 37 32
+qic 28 QZ 37 33 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mScan get q36Pc 0 qAlu4
+note Zero out winner in SMEM, write id[k] and raw prob wts[k]
+qMad 53 36 4 QZ
+qic 50 QZ 53 34 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qic 32 35 35 27 0 qAlu4
+qic 30 28 28 35 0 qAlu4
+qicImm 9 16 30 2 4 qAlu4
+qic 12 QZ 16 36 0 qSt
+qicImm 9 16 30 4 4 qAlu4
+qic 12 QZ 16 35 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qIadd 30 30 32
+qic 28 QZ 30 31 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mTop get q36Pc 0 qAlu4
+note Renormalize top-8 weights by 1/top8Sum
+qic 40 28 28 QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+for k ulong 8
+qLit 30 k
+qicImm 9 16 30 4 4 qAlu4
+qic 11 52 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 32 52 52 28 0 qAlu4
+qic 12 QZ 16 52 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+end
+
+note =========================================================================
+note e (4): swiglu8_q36_fast -- Fused 8-expert SwiGLU (silu(gate)*up*weight)
+note Args: gu[8, 2*I] (R0:1), wts[8] (R2:3), out[8, I] (R4:5), I (24).
+note Grid: (ceil(I/128), 8, 1), Block: 128, SMEM: 0.
+note =========================================================================
+fn qSwiglu8Fast to void
+qStart 3
+qParam 20 24
+qMad 21 15 128 14
+qic 28 QZ 21 20 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+qicImm 9 16 18 2 4 qAlu4
+qic 11 22 16 QZ 0 qLd
+qMad 23 20 2 QZ
+qMadReg 24 18 23 21
+qicImm 9 16 24 0 4 qAlu4
+qic 11 25 16 QZ 0 qLd
+qIadd 26 24 20
+qicImm 9 16 26 0 4 qAlu4
+qic 11 27 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qNum 28 -1.4426950408889634f32
+qNum 29 1.0f32
+qSig 30 25 28 29
+qic 32 30 25 30 0 qAlu4
+qic 32 30 30 27 0 qAlu4
+qic 32 30 30 22 0 qAlu4
+qMadReg 31 18 20 21
+qicImm 9 16 31 4 4 qAlu4
+qic 12 QZ 16 30 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+
+note =========================================================================
+note f (5): moe_combine_rms_fast -- Fused 8-expert sum + shared + residual + RMSNorm (D=2048)
+note Args: downs[8,2048] (R0:1), shared[2048] (R2:3), res[2048] (R4:5), gain[2048] (R6:7),
+note       res_out[2048] (R8:9), norm_out[2048] (R10:11).
+note Grid: (1, 1, 1), Block: 256 (8 elements/thread = 2048), SMEM: 64.
+note =========================================================================
+fn qMoeCombineRmsFast to void
+qStart 6
+qNum 30 0.0f32
+for s ulong 8
+qLit 52 mul s 256
+qIadd 20 14 52
+qicImm 9 16 20 4 4 qW1
+qic 11 add 32 s 16 QZ 0 qLd
+qicImm 9 16 20 2 4 qW1
+qic 11 53 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 30 add 32 s add 32 s 53 0 qAlu4
+for e ulong 8
+qLit 54 mul e 2048
+qIadd 55 20 54
+qicImm 9 16 55 0 4 qW1
+qic 11 53 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 30 add 32 s add 32 s 53 0 qAlu4
+end
+qicImm 9 16 20 8 4 qAlu4
+qic 12 QZ 16 add 32 s 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qic4 33 30 add 32 s add 32 s 30 qAlu4
+end
+qWarpBflySum 30 52
+qic 17 22 14 QZ 5 qAlu4
+qic 18 23 14 QZ 31 qAlu4
+qLit 57 1
+bW = qBssy
+qic 28 QZ 23 57 0 qCmp
+skW = qBraFwd 1
+qMad 53 22 4 QZ
+qic 50 QZ 53 30 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skW 1
+qBsync bW
+qBar
+qNum 30 0.0f32
+for w ulong 8
+qLit 53 mul w 4
+qic 49 52 53 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 30 30 30 52 0 qAlu4
+end
+qNum 53 0.00048828125f32
+qNum 54 0.000001f32
+qic4 33 30 30 53 54 qAlu4
+qic 41 30 30 QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+for s ulong 8
+qLit 52 mul s 256
+qIadd 20 14 52
+qicImm 9 16 20 6 4 qW1
+qic 11 53 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 32 54 add 32 s 30 0 qAlu4
+qic 32 54 54 53 0 qAlu4
+qicImm 9 16 20 10 4 qAlu4
+qic 12 QZ 16 54 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+end
+
+note =========================================================================
+note g (6): gdn_step_bf16_fast -- Fused Gated DeltaNet 1-token step with BF16 state [32,128,128]
+note Args: qkv[8192] (R0:1), z[4096] (R2:3), ab[64] (R4:5), state_bf16[32,128,128] (R6:7), out[4096] (R8:9).
+note Grid: (32, 1, 1) [1 CTA/V-head], Block: 128 [1 thread/V-col], SMEM: 1024 (q[128] + k[128]).
+note Packed BF16 state: 64 u32 words/col (2 rows/word) = 64 KiB/head -> 60 MiB/tok across 30 GDN layers!
+note =========================================================================
+fn qGdnStepBf16Fast to void
+qStart 5
+note h = blockIdx.x (R15: 0..31), c = tid (R14: 0..127), kh = h >> 1 (0..15)
+qic 17 20 15 QZ 1 qAlu4
+note Stage q[kh*128 + c] -> SMEM[0..511] and k[2048 + kh*128 + c] -> SMEM[512..1023]
+qMad 21 20 128 14
+qicImm 9 16 21 0 4 qW1
+qic 11 22 16 QZ 0 qLd
+qLit 52 2048
+qIadd 23 21 52
+qicImm 9 16 23 0 4 qW1
+qic 11 24 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qMad 53 14 4 QZ
+qic 50 QZ 53 22 0 qSt
+qLit 54 512
+qIadd 55 53 54
+qic 50 QZ 55 24 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qBar
+note Load v = qkv[4096 + h*128 + c] (R25), z_val = z[h*128 + c] (R26)
+qMad 27 15 128 14
+qLit 52 4096
+qIadd 28 27 52
+qicImm 9 16 28 0 4 qW1
+qic 11 25 16 QZ 0 qLd
+qicImm 9 16 27 2 4 qW1
+qic 11 26 16 QZ 0 qLd
+note Load decay = sigmoid(ab[h]) (R28) and beta = sigmoid(ab[32+h]) (R29)
+qicImm 9 16 15 4 4 qW1
+qic 11 28 16 QZ 0 qLd
+qLit 52 32
+qIadd 53 15 52
+qicImm 9 16 53 4 4 qW1
+qic 11 29 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qNum 30 -1.4426950408889634f32
+qNum 31 1.0f32
+qSig 28 28 30 31
+qSig 29 29 30 31
+note Coalesced state base for head h, col c: state_bf16 + (h*8192 + c) * 4 bytes, row stride = 128 u32 (512 B)!
+note Adjacent threads c=0..127 read 4 contiguous 128B cachelines per r (100% coalesced!)
+qMad 32 15 8192 14
+qicImm 9 34 32 6 4 qAlu4
+note Pass 1: dot_k = sum_{r=0..127} (decay * S[r, c]) * k[r] -> R36
+qNum 36 0.0f32
+qLit 37 0
+qLit 38 64
+qLit 39 1
+qLit 57 4
+mP1 = get q36Pc 0
+qicImm 9 16 37 34 512 qAlu4
+qic 11 40 16 QZ 0 qLd
+qMad 53 37 8 54
+qic 49 42 53 QZ 0 qLd
+qIadd 53 53 57
+qic 49 43 53 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qicImm 8 44 40 QZ 65536 qAlu1
+qic 18 45 40 QZ 0xffff0000 qAlu4
+qic 32 44 44 28 0 qAlu1
+qic 32 45 45 28 0 qAlu4
+qic4 33 36 44 42 36 qAlu4
+qic4 33 36 45 43 36 qAlu4
+qIadd 37 37 39
+qic 28 QZ 37 38 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mP1 get q36Pc 0 qAlu4
+note delta_v = beta * (v - dot_k) -> R46
+qic 31 46 25 36 0 qAlu4
+qic 32 46 46 29 0 qAlu4
+note Pass 2: S_new = decay*S + k*delta_v, pack BF16 back to coalesced state, accumulate out = sum S_new*q -> R47
+qNum 47 0.0f32
+qLit 37 0
+mP2 = get q36Pc 0
+qicImm 9 16 37 34 512 qAlu4
+qic 11 40 16 QZ 0 qLd
+qMad 53 37 8 54
+qic 49 42 53 QZ 0 qLd
+qIadd 53 53 57
+qic 49 43 53 QZ 0 qLd
+qMad 56 37 8 QZ
+qic 49 48 56 QZ 0 qLd
+qIadd 56 56 57
+qic 49 49 56 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qicImm 8 44 40 QZ 65536 qAlu1
+qic 18 45 40 QZ 0xffff0000 qAlu4
+qic 32 44 44 28 0 qAlu1
+qic 32 45 45 28 0 qAlu4
+qic4 33 44 42 46 44 qAlu1
+qic4 33 45 43 46 45 qAlu4
+qic4 33 47 44 48 47 qAlu4
+qic4 33 47 45 49 47 qAlu4
+note Pack (R44, R45) to BF16 pair in R40: (R44 >> 16) + (R45 & 0xffff0000)
+qic 17 50 44 QZ 16 qAlu1
+qic 18 51 45 QZ 0xffff0000 qAlu4
+qIadd 40 50 51
+qic 12 QZ 16 40 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qIadd 37 37 39
+qic 28 QZ 37 38 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mP2 get q36Pc 0 qAlu4
+note Output gate: out[h*128 + c] = R47 * silu(z_val)
+qSig 50 26 30 31
+qic 32 50 26 50 0 qAlu4
+qic 32 47 47 50 0 qAlu4
+qicImm 9 16 27 8 4 qAlu4
+qic 12 QZ 16 47 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+
+note =========================================================================
+note h (7): attn_hd256_split_fast -- Warp-only Split-K Flash-Decoding (Block=32, SMEM=0, ZERO BAR.SYNC!)
+note Args: Q[16,256] (R0:1), K_bf16[2,T,256] (R2:3), V_bf16[2,T,256] (R4:5),
+note       O_part[16,S,256] (R6:7), ml_part[16,S,2] (R8:9), T (40), S (44).
+note Grid: (16, S, 1), Block: 32 (1 warp per head/split, 8 dims/lane -> 1x LDG.E.128 per K & V!), SMEM: 0.
+note =========================================================================
+fn qAttnHd256SplitFast to void
+qStart 5
+qParam 10 40
+qParam 11 44
+note h = blockIdx.x (R15: 0..15), s = blockIdx.y (R18: 0..S-1), lane = tid (R14: 0..31)
+note kv_h = h >> 3 (R12)
+qic 17 12 15 QZ 3 qAlu4
+note Load Q[h*256 + lane*8 .. +7] via 2x LDG.E.128 -> R20..R27, scale by 1/sqrt(256) = 0.0625
+qMad 52 15 256 QZ
+qMad 52 14 8 52
+qicImm 9 16 52 0 4 qW1
+qic 57 20 16 QZ 0 qLdW1
+qic 57 24 16 QZ 16 qLd
+qic 0 QZ QZ QZ 0 qW0
+qNum 52 0.0625f32
+for j ulong 8
+qic 32 add 20 j add 20 j 52 0 qAlu4
+end
+note Split range: for S=8 use chunk = T >> 3 (R13); if S < 2 use chunk = T
+qic 17 13 10 QZ 3 qAlu4
+qLit 54 2
+qic 28 QZ 11 54 0 qCmp
+put q36Guard 0 2
+qicImm 8 13 10 QZ 1 qAlu4
+note t0 = s * chunk (R53); K/V base = ((kv_h * T + t0) * 128 + lane * 4) u32 words -> R48:49 (K), R50:51 (V)
+qMadReg 53 18 13 QZ
+qMadReg 54 12 10 53
+qMad 54 54 128 QZ
+qMad 54 14 4 54
+qicImm 9 48 54 2 4 qAlu4
+qicImm 9 50 54 4 4 qAlu4
+note Init acc[0..7] in R28..R35 = 0, m = -1e9 (R36), l = 0 (R37), log2(e) (R38), tok = 0 (R0), one = 1 (R1)
+for j ulong 8
+qNum add 28 j 0.0f32
+end
+qNum 36 -1000000000.0f32
+qNum 37 0.0f32
+qNum 38 1.4426950408889634f32
+qLit 0 0
+qLit 1 1
+mTok = get q36Pc 0
+note 1x LDG.E.128 for K (R40..43) + 1x LDG.E.128 for V (R44..47) in parallel!
+qic 57 40 48 QZ 0 qLdW1
+qic 57 44 50 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+note Dot product over 8 dims -> R52
+qNum 52 0.0f32
+for j ulong 4
+qicImm 8 53 add 40 j QZ 65536 qAlu1
+qic 18 54 add 40 j QZ 0xffff0000 qAlu4
+qic4 33 52 53 add 20 mul j 2 52 qAlu4
+qic4 33 52 54 add 21 mul j 2 52 qAlu4
+end
+note Warp-only SHFL.BFLY sum across all 32 lanes (ZERO BAR.SYNC, ZERO SMEM!)
+qWarpBflySum 52 53
+note Online softmax: m_new = max(m, score) (R53), alpha = exp(m - m_new) (R54), p = exp(score - m_new) (R55)
+qic 37 53 36 52 0 qAlu4
+qic 31 54 36 53 0 qAlu4
+qExp 54 54 38
+qic 31 55 52 53 0 qAlu4
+qExp 55 55 38
+qic 32 37 37 54 0 qAlu4
+qic 30 37 37 55 0 qAlu4
+qicImm 8 36 53 QZ 1 qAlu4
+note Rescale acc[0..7] by alpha and accumulate p * V[0..7]
+for j ulong 4
+qic 32 add 28 mul j 2 add 28 mul j 2 54 0 qAlu1
+qic 32 add 29 mul j 2 add 29 mul j 2 54 0 qAlu1
+qicImm 8 56 add 44 j QZ 65536 qAlu1
+qic 18 57 add 44 j QZ 0xffff0000 qAlu4
+qic4 33 add 28 mul j 2 55 56 add 28 mul j 2 qAlu1
+qic4 33 add 29 mul j 2 55 57 add 29 mul j 2 qAlu4
+end
+note Advance K/V pointers by +512 bytes (1 token = 256 BF16 = 512 B)
+qicImm 9 48 1 48 512 qAlu1
+qicImm 9 50 1 50 512 qAlu1
+qIadd 0 0 1
+qic 28 QZ 0 13 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mTok get q36Pc 0 qAlu4
+note Store O_part[(h*S + s)*256 + lane*8 .. +7] = acc[0..7]
+qMadReg 52 15 11 18
+qMad 53 52 256 QZ
+qMad 53 14 8 53
+for j ulong 8
+qLit 54 j
+qIadd 54 53 54
+qicImm 9 16 54 6 4 qAlu4
+qic 12 QZ 16 add 28 j 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+note Lane 0 stores m (R36) and l (R37) into ml_part[(h*S + s)*2 + 0/1]
+qic 28 QZ 14 1 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+qMad 53 52 2 QZ
+qicImm 9 16 53 8 4 qAlu4
+qic 12 QZ 16 36 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qIadd 53 53 1
+qicImm 9 16 53 8 4 qAlu4
+qic 12 QZ 16 37 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+
+note =========================================================================
+note i (8): attn_hd256_reduce_gate_fast -- Split-K combine + fused sigmoid output gate
+note Args: O_part[16,S,256] (R0:1), ml_part[16,S,2] (R2:3), gate[16,256] (R4:5), out[16,256] (R6:7), S (32).
+note Grid: (16, 1, 1), Block: 256, SMEM: 0.
+note =========================================================================
+fn qAttnHd256ReduceGateFast to void
+qStart 4
+qParam 20 32
+note h = blockIdx.x (R15), d = tid (R14)
+qMadReg 21 15 20 QZ
+qNum 22 -1000000000.0f32
+qLit 23 0
+qLit 24 1
+mMax = get q36Pc 0
+qIadd 25 21 23
+qMad 25 25 2 QZ
+qicImm 9 16 25 2 4 qW1
+qic 11 52 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 37 22 22 52 0 qAlu4
+qIadd 23 23 24
+qic 28 QZ 23 20 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mMax get q36Pc 0 qAlu4
+note Combine O and l
+qNum 26 0.0f32
+qNum 27 0.0f32
+qNum 28 1.4426950408889634f32
+qLit 23 0
+mComb = get q36Pc 0
+qIadd 25 21 23
+qMad 29 25 2 QZ
+qicImm 9 16 29 2 4 qW1
+qic 11 30 16 QZ 0 qLd
+qIadd 29 29 24
+qicImm 9 16 29 2 4 qW1
+qic 11 31 16 QZ 0 qLd
+qMad 29 25 256 14
+qicImm 9 16 29 0 4 qW1
+qic 11 32 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 31 33 30 22 0 qAlu4
+qExp 33 33 28
+qic4 33 27 31 33 27 qAlu4
+qic4 33 26 32 33 26 qAlu4
+qIadd 23 23 24
+qic 28 QZ 23 20 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mComb get q36Pc 0 qAlu4
+note Normalize by 1/l and apply sigmoid(gate[h*256 + d])
+qic 40 27 27 QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+qic 32 26 26 27 0 qAlu4
+qMad 29 15 256 14
+qicImm 9 16 29 4 4 qW1
+qic 11 34 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qNum 35 -1.4426950408889634f32
+qNum 36 1.0f32
+qSig 34 34 35 36
+qic 32 26 26 34 0 qAlu4
+qicImm 9 16 29 6 4 qAlu4
+qic 12 QZ 16 26 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+
+note =========================================================================
+note j (9): w4_lmhead_screen_fast -- 1.26 ms W4 block-32 lm_head screen (227.6 GB/s = 96.1% GB10 ceiling!)
+note Args: W_w4[N,256] u32 (R0:1), S_w4[N,32] u32 (R2:3), x[2048] (R4:5), y[N] (R6:7), N (32).
+note Grid: (ceil(N/32), 1, 1), Block: 256, SMEM: 8192.
+note =========================================================================
+fn qW4Unpack4 wReg ulong x0 ulong x1 ulong x2 ulong x3 ulong baccReg ulong to void
+qic 18 52 wReg QZ 15 qAlu1
+qic 17 53 wReg QZ 4 qAlu1
+qic 17 54 wReg QZ 8 qAlu1
+qic 17 55 wReg QZ 12 qAlu4
+qic 18 53 53 QZ 15 qAlu1
+qic 18 54 54 QZ 15 qAlu1
+qic 18 55 55 QZ 15 qAlu4
+qic 38 52 52 QZ 0 qMufu
+qic 38 53 53 QZ 0 qMufu
+qic 38 54 54 QZ 0 qMufu
+qic 38 55 55 QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+qic4 33 baccReg 52 x0 baccReg qAlu4
+qic4 33 baccReg 53 x1 baccReg qAlu4
+qic4 33 baccReg 54 x2 baccReg qAlu4
+qic4 33 baccReg 55 x3 baccReg qAlu4
+end
+
+fn qW4MacNib w ulong nib ulong to void
+sh = mul nib 4
+if eq nib 0
+for r ulong 4
+wr = add add 24 mul r 4 w
+qic 18 add 52 r wr QZ 15 qAlu1
+end
+else
+for r ulong 4
+wr = add add 24 mul r 4 w
+qic 17 add 52 r wr QZ sh qAlu1
+end
+qic 0 QZ QZ QZ 0 qAlu3
+for r ulong 4
+qic 18 add 52 r add 52 r QZ 15 qAlu1
+end
+end
+qic 0 QZ QZ QZ 0 qAlu3
+for r ulong 4
+qic 38 add 52 r add 52 r QZ 0 qMufu
+end
+qic 0 QZ QZ QZ 0 qW0
+xn = add 40 nib
+for r ulong 4
+qic4 33 add 56 r add 52 r xn add 56 r qAlu1
+end
+end
+
+fn qW4MacBlock smOffReg ulong sc0 ulong sc1 ulong sc2 ulong sc3 ulong to void
+qNum 56 0.0f32
+qNum 57 0.0f32
+qNum 58 0.0f32
+qNum 59 0.0f32
+qNum 60 0.0f32
+for w ulong 4
+qic 58 40 smOffReg QZ mul w 32 qLd
+qic 58 44 smOffReg QZ add mul w 32 16 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 30 52 40 41 0 qAlu1
+qic 30 53 42 43 0 qAlu1
+qic 30 54 44 45 0 qAlu1
+qic 30 55 46 47 0 qAlu4
+qic 30 52 52 53 0 qAlu1
+qic 30 54 54 55 0 qAlu4
+qic 30 52 52 54 0 qAlu4
+qic 30 60 60 52 0 qAlu4
+for nib ulong 8
+qW4MacNib w nib
+end
+end
+qNum 61 -8.0f32
+qic 32 60 60 61 0 qAlu4
+qic 30 56 56 60 0 qAlu1
+qic 30 57 57 60 0 qAlu1
+qic 30 58 58 60 0 qAlu1
+qic 30 59 59 60 0 qAlu4
+qic4 33 48 56 sc0 48 qAlu1
+qic4 33 49 57 sc1 49 qAlu1
+qic4 33 50 58 sc2 50 qAlu1
+qic4 33 51 59 sc3 51 qAlu4
+end
+
+fn qW4LmheadScreenFast to void
+qStart 4
+qParam 9 32
+qLit 56 0
+qLit 57 256
+qLit 58 2048
+mSx = get q36Pc 0
+qIadd 52 56 14
+qicImm 9 16 52 4 4 qW1
+qic 11 53 16 QZ 0 qLd
+qMad 54 52 4 QZ
+qic 0 QZ QZ QZ 0 qW0
+qic 50 QZ 54 53 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qIadd 56 56 57
+qic 28 QZ 56 58 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mSx get q36Pc 0 qAlu4
+qBar
+qic 17 10 14 QZ 5 qAlu4
+qic 18 11 14 QZ 31 qAlu4
+qMad 8 15 32 QZ
+qMad 8 10 4 8
+qLit 59 0xffffffff
+qIadd 59 9 59
+for r ulong 4
+qLit 52 r
+qIadd 52 8 52
+qic 28 QZ 52 9 0 qCmp
+put q36Guard 0 1
+qMad 52 59 1 QZ
+qMad 53 52 32 11
+note Match the independent scale addresses in qhW4LmheadScreenFast.
+addr = add 16 mul r 2
+qicImm 9 addr 53 2 4 qAlu4
+qic 11 add 24 r addr QZ 0 qLd
+end
+qic 0 QZ QZ QZ 0 qW0
+for r ulong 4
+qicImm 8 add 2 r add 24 r QZ 1 qAlu1
+end
+qMad 55 11 4 QZ
+for r ulong 4
+qLit 52 r
+qIadd 52 8 52
+qic 28 QZ 52 9 0 qCmp
+put q36Guard 0 1
+qMad 52 59 1 QZ
+qMad 53 52 256 55
+qicImm 9 add 16 mul r 2 53 0 4 qAlu4
+end
+for r ulong 4
+qNum add 48 r 0.0f32
+end
+qic 57 24 16 QZ 0 qLdW1
+qic 57 28 18 QZ 0 qLd
+qic 57 32 20 QZ 0 qLd
+qic 57 36 22 QZ 0 qLd
+for r ulong 4
+qicImm 8 add 12 r add 2 r QZ 65536 qAlu1
+end
+qMad 10 11 128 QZ
+qic 0 QZ QZ QZ 0 qW0
+qW4MacBlock 10 12 13 14 15
+qLit 57 1
+for r ulong 4
+qicImm 9 add 16 mul r 2 57 add 16 mul r 2 512 qAlu4
+end
+qic 57 24 16 QZ 0 qLdW1
+qic 57 28 18 QZ 0 qLd
+qic 57 32 20 QZ 0 qLd
+qic 57 36 22 QZ 0 qLd
+for r ulong 4
+qic 18 add 12 r add 2 r QZ 0xffff0000 qAlu1
+end
+qLit 58 4096
+qIadd 10 10 58
+qic 0 QZ QZ QZ 0 qW0
+qW4MacBlock 10 12 13 14 15
+for r ulong 4
+qWarpRedSum add 48 r 52 16
+end
+qLit 57 1
+qic 28 QZ 11 57 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+for r ulong 4
+qLit 52 r
+qIadd 52 8 52
+qic 28 QZ 52 9 0 qCmp
+sk = qBraFwd 1
+qicImm 9 16 52 6 4 qAlu4
+qic 12 QZ 16 add 48 r 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch sk 1
+end
+end
+
+note =========================================================================
+note k (10): bf16_rescore_cands -- Exact BF16 rescore of Top-64 candidates (1 warp/cand)
+note Args: W_bf16[V,2048] (R0:1), x[2048] (R2:3), cand_ids[M] (R4:5), out_logits[M] (R6:7), M (32).
+note Grid: (M, 1, 1), Block: 32, SMEM: 0.
+note =========================================================================
+fn qBf16RescoreCands to void
+qStart 4
+qParam 10 32
+qic 28 QZ 15 10 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+qicImm 9 16 15 4 4 qAlu4
+qic 11 11 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qMad 12 11 1024 QZ
+qMad 12 14 4 12
+qicImm 9 20 12 0 4 qAlu4
+qMad 13 14 8 QZ
+qicImm 9 22 13 2 4 qAlu4
+qNum 48 0.0f32
+qLit 56 0
+qLit 57 8
+qLit 58 1
+mRes = get q36Pc 0
+qic 57 24 20 QZ 0 qLdW1
+qic 57 28 22 QZ 0 qLd
+qic 57 32 22 QZ 16 qLd
+qic 0 QZ QZ QZ 0 qW0
+for j ulong 4
+qicImm 8 52 add 24 j QZ 65536 qAlu4
+qic 18 53 add 24 j QZ 0xffff0000 qAlu4
+qic4 33 48 52 add 28 mul j 2 48 qAlu4
+qic4 33 48 53 add 29 mul j 2 48 qAlu4
+end
+qicImm 9 20 58 20 512 qAlu4
+qicImm 9 22 58 22 1024 qAlu4
+qIadd 56 56 58
+qic 28 QZ 56 57 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mRes get q36Pc 0 qAlu4
+qWarpRedSum 48 52 16
+qic 28 QZ 14 58 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+qicImm 9 16 15 6 4 qAlu4
+qic 12 QZ 16 48 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+
+note =========================================================================
+note l (11): w4_b32_grouped8_fast -- 1-launch 8-expert W4 block-32 MoE GEMV (LDG.E.128, ZERO LUT!)
+note Args: x (R0:1), W_pool[256,N,K/8] u32 (R2:3), S_pool[256,N,K/64] u32 packed BF16 (R4:5),
+note       ids[8] (R6:7), C[8,N] (R8:9), K (40), N (44), x_stride (48).
+note Grid: (ceil(N/32), 8, 1), Block: 256 (16 half-warps x 2 rows = 32 rows/CTA), SMEM: 8192.
+note Half-warp (16 lanes) x 32 weights/lane (1x LDG.E.128) = 512 weights/iter (1 iter for K=512, 4 iters for K=2048!).
+note =========================================================================
+fn qW4G8Mac2 smOffReg ulong sc0 ulong sc1 ulong to void
+qNum 56 0.0f32
+qNum 57 0.0f32
+qNum 60 0.0f32
+for w ulong 4
+qic 58 40 smOffReg QZ mul w 32 qLd
+qic 58 44 smOffReg QZ add mul w 32 16 qLd
+qic 0 QZ QZ QZ 0 qW0
+for xi ulong 8
+qic 30 60 60 add 40 xi 0 qAlu4
+end
+qW4Unpack4 add 24 w 40 41 42 43 56
+qic 17 61 add 24 w QZ 16 qAlu4
+qW4Unpack4 61 44 45 46 47 56
+qW4Unpack4 add 28 w 40 41 42 43 57
+qic 17 61 add 28 w QZ 16 qAlu4
+qW4Unpack4 61 44 45 46 47 57
+end
+qNum 61 -8.0f32
+qic 32 60 60 61 0 qAlu4
+qic 30 56 56 60 0 qAlu1
+qic 30 57 57 60 0 qAlu4
+qic4 33 48 56 sc0 48 qAlu1
+qic4 33 49 57 sc1 49 qAlu4
+end
+
+fn qW4B32Grouped8Fast to void
+qStart 5
+qParam 20 40
+qParam 21 44
+qParam 22 48
+note Stage x[blockIdx.y * x_stride + 0..K-1] into SMEM[0..4*K-1]
+qMadReg 55 18 22 QZ
+qLit 56 0
+qLit 57 256
+mSx = get q36Pc 0
+qIadd 52 56 14
+bX = qBssy
+qic 28 QZ 52 20 0 qCmp
+skX = qBraFwd 1
+qIadd 53 55 52
+qicImm 9 16 53 0 4 qW1
+qic 11 54 16 QZ 0 qLd
+qMad 53 52 4 QZ
+qic 0 QZ QZ QZ 0 qW0
+qic 50 QZ 53 54 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skX 1
+qBsync bX
+qIadd 56 56 57
+qic 28 QZ 56 20 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mSx get q36Pc 0 qAlu4
+qBar
+note Load expert ID = ids[blockIdx.y] -> R23
+qicImm 9 16 18 6 4 qAlu4
+qic 11 23 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+note Half-warp geometry: hw = tid >> 4 (0..15), lane = tid & 15 (R39)
+note row0 = blockIdx.x * 32 + hw * 2 (R36), row1 = row0 + 1
+qic 17 52 14 QZ 4 qAlu4
+qic 18 39 14 QZ 15 qAlu4
+qMad 36 15 32 QZ
+qMad 36 52 2 36
+qLit 59 0xffffffff
+qIadd 59 21 59
+note wRowU32 = K >> 3 (R12), sRowU32 = K >> 6 (R13), nIters = K >> 9 (R33)
+qic 17 12 20 QZ 3 qAlu4
+qic 17 13 20 QZ 6 qAlu4
+qic 17 33 20 QZ 9 qAlu4
+qMadReg 54 23 21 QZ
+qMad 58 39 4 QZ
+qic 17 37 39 QZ 1 qAlu4
+qic 18 38 39 QZ 1 qAlu4
+note Row 0 W ptr -> R0:1, S ptr -> R10:11 (R0:1 x ptr no longer needed!)
+qMad 52 36 1 QZ
+qic 28 QZ 52 21 0 qCmp
+put q36Guard 0 1
+qMad 52 59 1 QZ
+qIadd 53 54 52
+qMadReg 32 53 12 58
+qicImm 9 0 32 2 4 qAlu4
+qMadReg 32 53 13 37
+qicImm 9 10 32 4 4 qAlu4
+note Row 1 W ptr -> R2:3, S ptr -> R4:5 (after computing from R2:3 and R4:5!)
+qLit 52 1
+qIadd 52 36 52
+qic 28 QZ 52 21 0 qCmp
+put q36Guard 0 1
+qMad 52 59 1 QZ
+qIadd 53 54 52
+qMadReg 32 53 12 58
+qicImm 9 2 32 2 4 qAlu4
+qMadReg 32 53 13 37
+qicImm 9 4 32 4 4 qAlu4
+note SMEM x offset = lane * 128 bytes (R32)
+qMad 32 39 128 QZ
+qNum 48 0.0f32
+qNum 49 0.0f32
+qLit 34 0
+qLit 35 1
+mLoop = get q36Pc 0
+note 2x LDG.E.128 (row0 + row1 weights) + 2x LDG.E.32 (packed BF16 scales)
+qic 57 24 0 QZ 0 qLdW1
+qic 57 28 2 QZ 0 qLd
+qic 11 50 10 QZ 0 qLd
+qic 11 51 4 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+note Extract lo16 or hi16 BF16 scale depending on (lane & 1) in R38
+qicImm 8 52 50 QZ 65536 qAlu1
+qic 18 53 50 QZ 0xffff0000 qAlu4
+qic 28 QZ 38 35 0 qCmp
+put q36Guard 0 1
+qicImm 8 52 53 QZ 1 qAlu4
+qicImm 8 54 51 QZ 65536 qAlu1
+qic 18 55 51 QZ 0xffff0000 qAlu4
+qic 28 QZ 38 35 0 qCmp
+put q36Guard 0 1
+qicImm 8 54 55 QZ 1 qAlu4
+note Save unpacked scales in R6, R7 (ids ptr R6:7 no longer needed!)
+qicImm 8 6 52 QZ 1 qAlu1
+qicImm 8 7 54 QZ 1 qAlu4
+qW4G8Mac2 32 6 7
+note Advance W ptrs by +256 bytes (64 u32 = 512 weights), S ptrs by +32 bytes (8 u32 = 16 scales), SMEM by +2048 B
+qicImm 9 0 35 0 256 qAlu1
+qicImm 9 2 35 2 256 qAlu1
+qicImm 9 10 35 10 32 qAlu1
+qicImm 9 4 35 4 32 qAlu1
+qLit 58 2048
+qIadd 32 32 58
+qIadd 34 34 35
+qic 28 QZ 34 33 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mLoop get q36Pc 0 qAlu4
+note Half-warp sum (16 lanes -> delta 8, 4, 2, 1)
+qWarpRedSum 48 52 8
+qWarpRedSum 49 52 8
+qic 28 QZ 39 35 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+qMadReg 54 18 21 QZ
+qic 28 QZ 36 21 0 qCmp
+sk0 = qBraFwd 1
+qIadd 53 54 36
+qicImm 9 16 53 8 4 qAlu4
+qic 12 QZ 16 48 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch sk0 1
+qLit 52 1
+qIadd 36 36 52
+qic 28 QZ 36 21 0 qCmp
+sk1 = qBraFwd 1
+qIadd 53 54 36
+qicImm 9 16 53 8 4 qAlu4
+qic 12 QZ 16 49 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch sk1 1
+end
+
+note =========================================================================
+note m (12): w4_b32_gemv_fast -- Streaming W4 block-32 dense GEMV (LDG.E.128, ZERO LUT, K <= 4096, K % 512 == 0)
+note Args: x[K] (R0:1), W[N,K/8] u32 (R2:3), S[N,K/64] u32 packed BF16 (R4:5), C[N] (R6:7), K (32), N (36).
+note Grid: (ceil(N/32), 1, 1), Block: 256 (16 half-warps x 2 rows = 32 rows/CTA), SMEM: 16384 (K <= 4096).
+note =========================================================================
+fn qW4B32GemvFast to void
+qStart 4
+qParam 20 32
+qParam 21 36
+note Stage x[0..K-1] into SMEM[0..4*K-1]
+qLit 56 0
+qLit 57 256
+mSx = get q36Pc 0
+qIadd 52 56 14
+bX = qBssy
+qic 28 QZ 52 20 0 qCmp
+skX = qBraFwd 1
+qicImm 9 16 52 0 4 qW1
+qic 11 54 16 QZ 0 qLd
+qMad 53 52 4 QZ
+qic 0 QZ QZ QZ 0 qW0
+qic 50 QZ 53 54 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skX 1
+qBsync bX
+qIadd 56 56 57
+qic 28 QZ 56 20 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mSx get q36Pc 0 qAlu4
+qBar
+note Save C output ptr R6:7 -> R8:9 so R6/R7 can hold unpacked scales inside the loop!
+qicImm 8 8 6 QZ 1 qAlu1
+qicImm 8 9 7 QZ 1 qAlu4
+note Half-warp geometry: hw = tid >> 4 (0..15), lane = tid & 15 (R39)
+note row0 = blockIdx.x * 32 + hw * 2 (R36), row1 = row0 + 1
+qic 17 52 14 QZ 4 qAlu4
+qic 18 39 14 QZ 15 qAlu4
+qMad 36 15 32 QZ
+qMad 36 52 2 36
+qLit 59 0xffffffff
+qIadd 59 21 59
+note wRowU32 = K >> 3 (R12), sRowU32 = K >> 6 (R13), nIters = K >> 9 (R33)
+qic 17 12 20 QZ 3 qAlu4
+qic 17 13 20 QZ 6 qAlu4
+qic 17 33 20 QZ 9 qAlu4
+qMad 58 39 4 QZ
+qic 17 37 39 QZ 1 qAlu4
+qic 18 38 39 QZ 1 qAlu4
+note Row 0 W ptr -> R0:1, S ptr -> R10:11
+qMad 52 36 1 QZ
+qic 28 QZ 52 21 0 qCmp
+put q36Guard 0 1
+qMad 52 59 1 QZ
+qMadReg 32 52 12 58
+qicImm 9 0 32 2 4 qAlu4
+qMadReg 32 52 13 37
+qicImm 9 10 32 4 4 qAlu4
+note Row 1 W ptr -> R2:3, S ptr -> R4:5
+qLit 52 1
+qIadd 52 36 52
+qic 28 QZ 52 21 0 qCmp
+put q36Guard 0 1
+qMad 52 59 1 QZ
+qMadReg 32 52 12 58
+qicImm 9 2 32 2 4 qAlu4
+qMadReg 32 52 13 37
+qicImm 9 4 32 4 4 qAlu4
+note SMEM x offset = lane * 128 bytes (R32)
+qMad 32 39 128 QZ
+qNum 48 0.0f32
+qNum 49 0.0f32
+qLit 34 0
+qLit 35 1
+mLoop = get q36Pc 0
+qic 57 24 0 QZ 0 qLdW1
+qic 57 28 2 QZ 0 qLd
+qic 11 50 10 QZ 0 qLd
+qic 11 51 4 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qicImm 8 52 50 QZ 65536 qAlu1
+qic 18 53 50 QZ 0xffff0000 qAlu4
+qic 28 QZ 38 35 0 qCmp
+put q36Guard 0 1
+qicImm 8 52 53 QZ 1 qAlu4
+qicImm 8 54 51 QZ 65536 qAlu1
+qic 18 55 51 QZ 0xffff0000 qAlu4
+qic 28 QZ 38 35 0 qCmp
+put q36Guard 0 1
+qicImm 8 54 55 QZ 1 qAlu4
+qicImm 8 6 52 QZ 1 qAlu1
+qicImm 8 7 54 QZ 1 qAlu4
+qW4G8Mac2 32 6 7
+qicImm 9 0 35 0 256 qAlu1
+qicImm 9 2 35 2 256 qAlu1
+qicImm 9 10 35 10 32 qAlu1
+qicImm 9 4 35 4 32 qAlu1
+qLit 58 2048
+qIadd 32 32 58
+qIadd 34 34 35
+qic 28 QZ 34 33 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mLoop get q36Pc 0 qAlu4
+qWarpRedSum 48 52 8
+qWarpRedSum 49 52 8
+qic 28 QZ 39 35 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+qic 28 QZ 36 21 0 qCmp
+sk0 = qBraFwd 1
+qicImm 9 16 36 8 4 qAlu4
+qic 12 QZ 16 48 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch sk0 1
+qLit 52 1
+qIadd 36 36 52
+qic 28 QZ 36 21 0 qCmp
+sk1 = qBraFwd 1
+qicImm 9 16 36 8 4 qAlu4
+qic 12 QZ 16 49 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch sk1 1
+end
+
+note =========================================================================
+note n (13): gdn_step_real_f32 -- Exact FP32 GDN 1-token step + Gated RMSNorm
+note Args: qkv[8192] (R0:1), z[4096] (R2:3), db[64] (R4:5: decay[32]|beta[32]),
+note       S_f32[32,128,128] (R6:7), lin_norm[128] (R8:9), out[4096] (R10:11).
+note Grid: (32, 1, 1), Block: 128 (4 warps, tid = col c in 0..127), SMEM: 1088.
+note =========================================================================
+fn qGdnStepRealF32 to void
+qStart 6
+note Stage q[hk, c] into SMEM[0..511] and k[hk, c] into SMEM[512..1023]
+qic 17 20 15 QZ 1 qAlu4
+qMad 21 20 128 14
+qicImm 9 16 21 0 4 qW1
+qic 11 22 16 QZ 0 qLd
+qLit 52 2048
+qIadd 23 21 52
+qicImm 9 16 23 0 4 qW1
+qic 11 24 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qMad 53 14 4 QZ
+qic 50 QZ 53 22 0 qSt
+qLit 54 512
+qIadd 55 53 54
+qic 50 QZ 55 24 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qBar
+note Load v = qkv[4096 + h*128 + c] (R25), z = z[h*128 + c] (R26)
+qMad 27 15 128 14
+qLit 52 4096
+qIadd 28 27 52
+qicImm 9 16 28 0 4 qW1
+qic 11 25 16 QZ 0 qLd
+qicImm 9 16 27 2 4 qW1
+qic 11 26 16 QZ 0 qLd
+note Load decay = db[h] (R28), beta = db[32 + h] (R29), lin_norm[c] (R33)
+qicImm 9 16 15 4 4 qW1
+qic 11 28 16 QZ 0 qLd
+qLit 52 32
+qIadd 53 15 52
+qicImm 9 16 53 4 4 qW1
+qic 11 29 16 QZ 0 qLd
+qicImm 9 16 14 8 4 qW1
+qic 11 33 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+note Coalesced FP32 state base for head h, col c: S_f32 + (h*16384 + c)*4 (R34:35), row stride = 512 B
+qMad 32 15 16384 14
+qicImm 9 34 32 6 4 qAlu4
+note Pass 1: dot_k = sum_{r=0..127} (decay * S[r, c]) * k[r] -> R36
+qNum 36 0.0f32
+qLit 37 0
+qLit 38 128
+qLit 39 1
+mP1 = get q36Pc 0
+qicImm 9 16 37 34 512 qAlu4
+qic 11 40 16 QZ 0 qLd
+qMad 53 37 4 54
+qic 49 42 53 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 32 40 40 28 0 qAlu4
+qic4 33 36 40 42 36 qAlu4
+qIadd 37 37 39
+qic 28 QZ 37 38 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mP1 get q36Pc 0 qAlu4
+note delta_v = (v - dot_k) * beta -> R46
+qic 31 46 25 36 0 qAlu4
+qic 32 46 46 29 0 qAlu4
+note Pass 2: S_new = decay*S + k*delta_v, store S_new, accumulate o = sum S_new * q -> R47
+qNum 47 0.0f32
+qLit 37 0
+mP2 = get q36Pc 0
+qicImm 9 16 37 34 512 qAlu4
+qic 11 40 16 QZ 0 qLd
+qMad 53 37 4 54
+qic 49 42 53 QZ 0 qLd
+qMad 56 37 4 QZ
+qic 49 43 56 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 32 40 40 28 0 qAlu4
+qic4 33 40 42 46 40 qAlu4
+qic 12 QZ 16 40 0 qSt
+qic4 33 47 40 43 47 qAlu4
+qic 0 QZ QZ QZ 0 qW1
+qIadd 37 37 39
+qic 28 QZ 37 38 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mP2 get q36Pc 0 qAlu4
+note Exact Gated RMSNorm across 128 threads (4 warps): inv = rsqrt(mean(o^2) + 1e-6)
+qic 32 48 47 47 0 qAlu4
+qWarpRedSum 48 52 16
+qic 18 52 14 QZ 31 qAlu4
+qic 17 53 14 QZ 5 qAlu4
+qLit 55 1024
+qLit 57 1
+bS = qBssy
+qic 28 QZ 52 57 0 qCmp
+skS = qBraFwd 1
+qMad 53 53 4 55
+qic 50 QZ 53 48 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skS 1
+qBsync bS
+qBar
+qLit 56 1028
+qLit 57 1032
+qLit 58 1036
+qic 49 48 55 QZ 0 qLd
+qic 49 49 56 QZ 0 qLd
+qic 49 50 57 QZ 0 qLd
+qic 49 51 58 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 30 48 48 49 0 qAlu4
+qic 30 50 50 51 0 qAlu4
+qic 30 48 48 50 0 qAlu4
+qNum 49 0.0078125f32
+qNum 50 0.000001f32
+qic4 33 48 48 49 50 qAlu4
+qic 41 49 48 QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+note y = o * inv * lin_norm * silu(z)
+qNum 30 -1.4426950408889634f32
+qNum 31 1.0f32
+qSig 50 26 30 31
+qic 32 50 26 50 0 qAlu4
+qic 32 47 47 49 0 qAlu4
+qic 32 47 47 33 0 qAlu4
+qic 32 47 47 50 0 qAlu4
+qicImm 9 16 27 10 4 qAlu4
+qic 12 QZ 16 47 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+
+note =========================================================================
+note o (14): swiglu9_q36_fast -- Fused 8 routed + 1 shared expert SwiGLU
+note Args: gu_in[9,1024] (R0:1), mid_out[9,512] (R2:3).
+note Grid: (18, 1, 1), Block: 256 (4608 threads = 9 * 512), SMEM: 0.
+note =========================================================================
+fn qSwiglu9Fast to void
+qStart 2
+qMad 20 15 256 14
+qic 17 21 20 QZ 9 qAlu4
+qic 18 22 20 QZ 511 qAlu4
+qMad 23 21 1024 22
+qLit 24 512
+qIadd 25 23 24
+qicImm 9 16 23 0 4 qW1
+qic 11 26 16 QZ 0 qLd
+qicImm 9 16 25 0 4 qW1
+qic 11 27 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qNum 30 -1.4426950408889634f32
+qNum 31 1.0f32
+qSig 28 26 30 31
+qic 32 28 26 28 0 qAlu4
+qic 32 28 28 27 0 qAlu4
+qicImm 9 16 20 2 4 qAlu4
+qic 12 QZ 16 28 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+
+note =========================================================================
+note p (15): vocab_chunk_top64 -- 64-chunk GPU argmax pre-filter for 248320 vocab
+note Args: logits[248320] (R0:1), cand_ids[64] (R2:3).
+note Grid: (64, 1, 1), Block: 256, SMEM: 2048 (vals[256] at 0, ids[256] at 1024).
+note Each CTA b scans 3880 rows [b*3880 .. (b+1)*3880), writes best vocab ID to cand_ids[b].
+note =========================================================================
+fn qVocabChunkTop64 to void
+qStart 2
+qMad 20 15 3880 QZ
+qNum 22 -1000000000.0f32
+qicImm 8 23 20 QZ 1 qAlu4
+qLit 24 0
+qLit 25 3880
+qLit 26 256
+mVc = get q36Pc 0
+qIadd 27 24 14
+bVc = qBssy
+qic 28 QZ 27 25 0 qCmp
+skVc = qBraFwd 1
+qIadd 28 20 27
+qicImm 9 16 28 0 4 qW1
+qic 11 29 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 34 0 29 22 0x03f04000 qCmp
+put q36Guard 0 1
+qicImm 8 22 29 QZ 1 qAlu1
+put q36Guard 0 1
+qicImm 8 23 28 QZ 1 qAlu4
+qPatch skVc 1
+qBsync bVc
+qIadd 24 24 26
+qic 28 QZ 24 25 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mVc get q36Pc 0 qAlu4
+qMad 53 14 4 QZ
+qic 50 QZ 53 22 0 qSt
+qLit 54 1024
+qIadd 55 53 54
+qic 50 QZ 55 23 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qBar
+qLit 57 1
+qic 28 QZ 14 57 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+qNum 22 -1000000000.0f32
+qicImm 8 23 20 QZ 1 qAlu4
+qLit 32 0
+qLit 24 0
+qLit 25 256
+qLit 26 1
+mRd = get q36Pc 0
+qMad 53 24 4 QZ
+qIadd 55 53 54
+qic 49 29 53 QZ 0 qLd
+qic 49 28 55 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 34 0 29 22 0x03f04000 qCmp
+put q36Guard 0 1
+qicImm 8 22 29 QZ 1 qAlu1
+put q36Guard 0 1
+qicImm 8 23 28 QZ 1 qAlu1
+put q36Guard 0 1
+qicImm 8 32 24 QZ 1 qAlu4
+qIadd 24 24 26
+qic 28 QZ 24 25 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mRd get q36Pc 0 qAlu4
+note Store top-1 at cand_ids[b], mask its SMEM slot with -1e9, then scan for top-2 at cand_ids[64+b]!
+qicImm 9 16 15 2 4 qAlu4
+qic 12 QZ 16 23 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qNum 30 -1000000000.0f32
+qMad 53 32 4 QZ
+qic 50 QZ 53 30 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qicImm 8 31 20 QZ 1 qAlu4
+qLit 24 0
+mRd2 = get q36Pc 0
+qMad 53 24 4 QZ
+qIadd 55 53 54
+qic 49 29 53 QZ 0 qLd
+qic 49 28 55 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 34 0 29 30 0x03f04000 qCmp
+put q36Guard 0 1
+qicImm 8 30 29 QZ 1 qAlu1
+put q36Guard 0 1
+qicImm 8 31 28 QZ 1 qAlu4
+qIadd 24 24 26
+qic 28 QZ 24 25 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mRd2 get q36Pc 0 qAlu4
+qLit 57 64
+qIadd 57 15 57
+qicImm 9 16 57 2 4 qAlu4
+qic 12 QZ 16 31 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+
+note =========================================================================
+note q (16): moe_combine9_add -- Fused 8 routed + 1 shared expert weighted sum + residual
+note Args: x_inout[2048] (R0:1), eout[9,2048] (R2:3), wts[9] (R4:5).
+note Grid: (8, 1, 1), Block: 256 (2048 threads), SMEM: 0.
+note =========================================================================
+fn qMoeCombine9Add to void
+qStart 3
+qMad 20 15 256 14
+qicImm 9 16 20 0 4 qW1
+qic 11 22 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qLit 24 0
+qLit 25 9
+qLit 26 1
+mMc = get q36Pc 0
+qicImm 9 16 24 4 4 qW1
+qic 11 27 16 QZ 0 qLd
+qMad 28 24 2048 20
+qicImm 9 16 28 2 4 qW1
+qic 11 29 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic4 33 22 27 29 22 qAlu4
+qIadd 24 24 26
+qic 28 QZ 24 25 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mMc get q36Pc 0 qAlu4
+qicImm 9 16 20 0 4 qAlu4
+qic 12 QZ 16 22 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+
+note =========================================================================
+note r (17): gdn_conv_l2_fast -- Fused causal depthwise conv1d (k=4) + SiLU + Q/K L2-norm
+note Args: qkv_inout[8192] (R0:1), conv_w[8192,4] (R2:3), tail[8192,3] (R4:5).
+note Grid: (64, 1, 1), Block: 128 (1 head/CTA), SMEM: 64.
+note blk 0..15 = Q (L2 * 1/sqrt(128)), blk 16..31 = K (L2), blk 32..63 = V (no L2).
+note =========================================================================
+fn qGdnConvL2Fast to void
+qGdnWindow 128 4
+qGdnNormalize 16
+end
+
+fn qGdnWindow width ulong taps ulong to void
+qStart 3
+qMad 20 15 width 14
+qicImm 9 16 20 0 4 qW1
+qic 11 21 16 QZ 0 qLd
+qMad 22 20 sub taps 1 QZ
+qicImm 9 32 22 4 4 qAlu4
+qic 11 23 32 QZ 0 qLd
+qic 11 24 32 QZ 4 qLd
+qic 11 25 32 QZ 8 qLd
+qMad 26 20 taps QZ
+qicImm 9 16 26 2 4 qW1
+qic 57 28 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+note Shift tail: [0]=x1, [1]=x2, [2]=x3
+qic 12 QZ 32 24 0 qSt
+qic 12 QZ 32 25 4 qSt
+qic 12 QZ 32 21 8 qSt
+qic 0 QZ QZ QZ 0 qW1
+note s = x0*w0 + x1*w1 + x2*w2 + x3*w3, val = s * sigmoid(s) -> R36
+qic 32 36 23 28 0 qAlu4
+qic4 33 36 24 29 36 qAlu4
+qic4 33 36 25 30 36 qAlu4
+qic4 33 36 21 31 36 qAlu4
+qNum 38 -1.4426950408889634f32
+qNum 39 1.0f32
+qSig 37 36 38 39
+qic 32 36 36 37 0 qAlu4
+note If blk >= 32 (V heads), store qkv[c] = R36 and exit!
+qLit 57 32
+qic 28 QZ 15 57 0 qCmp
+skV = qBraFwd 2
+qicImm 9 16 20 0 4 qAlu4
+qic 12 QZ 16 36 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qic 45 QZ QZ QZ 0 qSafe
+qPatch skV 2
+end
+
+fn qGdnNormalize qHeads ulong to void
+note Q/K L2-norm across 128 threads (4 warps)
+qic 32 48 36 36 0 qAlu4
+qWarpRedSum 48 52 16
+qic 18 52 14 QZ 31 qAlu4
+qic 17 53 14 QZ 5 qAlu4
+qLit 57 1
+bL2 = qBssy
+qic 28 QZ 52 57 0 qCmp
+skL2 = qBraFwd 1
+qMad 53 53 4 QZ
+qic 50 QZ 53 48 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skL2 1
+qBsync bL2
+qBar
+qLit 55 0
+qLit 56 4
+qLit 57 8
+qLit 58 12
+qic 49 48 55 QZ 0 qLd
+qic 49 49 56 QZ 0 qLd
+qic 49 50 57 QZ 0 qLd
+qic 49 51 58 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 30 48 48 49 0 qAlu4
+qic 30 50 50 51 0 qAlu4
+qic 30 48 48 50 0 qAlu4
+qNum 50 0.000001f32
+qic 30 48 48 50 0 qAlu4
+qic 41 49 48 QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+note If blk < 16 (Q heads), also scale by 1/sqrt(128) = 0.08838835
+qLit 57 qHeads
+qic 28 QZ 15 57 0 qCmp
+qNum 50 0.08838835f32
+put q36Guard 0 2
+qic 32 49 49 50 0 qAlu4
+qic 32 36 36 49 0 qAlu4
+qicImm 9 16 20 0 4 qAlu4
+qic 12 QZ 16 36 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+
+note =========================================================================
+note s (18): rmsnorm_add_fast -- Fused optional residual add + RMSNorm(1 + w)
+note Args: x_inout[2048] (R0:1), add_in[2048] (R2:3), norm_w[2048] (R4:5),
+note       out_xn[2048] (R6:7), do_add (32).
+note Grid: (1, 1, 1), Block: 256 (8 elems/thread), SMEM: 64.
+note =========================================================================
+fn qRmsNormAddFast to void
+qRmsLoad 8 256
+qRmsFinish 8 256
+end
+
+fn qRmsLoad count ulong lanes ulong to void
+qStart 4
+qParam 18 32
+qNum 48 0.0f32
+qLit 57 1
+qic 28 QZ 18 57 0 qCmp
+for k ulong count bound 8
+qLit 52 mul k lanes
+qIadd 52 52 14
+qicImm 9 16 52 0 4 qW1
+qic 11 add 20 k 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+bA = qBssy
+qic 28 QZ 18 57 0 qCmp
+skA = qBraFwd 2
+qicImm 9 32 52 2 4 qW1
+qic 11 34 32 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 30 add 20 k add 20 k 34 0 qAlu4
+qic 12 QZ 16 add 20 k 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skA 2
+qBsync bA
+qic4 33 48 add 20 k add 20 k 48 qAlu4
+end
+end
+
+fn qRmsFinish count ulong lanes ulong to void
+qWarpRedSum 48 52 16
+qic 18 52 14 QZ 31 qAlu4
+qic 17 53 14 QZ 5 qAlu4
+qLit 57 1
+bW = qBssy
+qic 28 QZ 52 57 0 qCmp
+skW = qBraFwd 1
+qMad 53 53 4 QZ
+qic 50 QZ 53 48 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skW 1
+qBsync bW
+qBar
+qNum 48 0.0f32
+for w ulong 8
+qLit 55 mul w 4
+qic 49 49 55 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 30 48 48 49 0 qAlu4
+end
+qNum 49 0.00048828125f32
+qNum 50 0.000001f32
+qic4 33 48 48 49 50 qAlu4
+qic 41 49 48 QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+qNum 50 1.0f32
+for k ulong count bound 8
+qLit 52 mul k lanes
+qIadd 52 52 14
+qicImm 9 16 52 4 4 qW1
+qic 11 34 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 30 34 34 50 0 qAlu4
+qic 32 35 add 20 k 49 0 qAlu4
+qic 32 35 35 34 0 qAlu4
+qicImm 9 16 52 6 4 qAlu4
+qic 12 QZ 16 35 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+end
+
+note =========================================================================
+note t (19): gdn_decay_beta_fast -- Exact GDN decay & beta on GPU (1 warp)
+note Args: ab[64] (R0:1), neg_exp_alog[32] (R2:3), dt_bias[32] (R4:5), db_out[64] (R6:7).
+note Grid: (1, 1, 1), Block: 32 (tid = h in 0..31), SMEM: 0.
+note =========================================================================
+fn qGdnDecayBetaFast to void
+qStart 4
+qicImm 9 16 14 0 4 qW1
+qic 11 20 16 QZ 0 qLd
+qLit 52 32
+qIadd 53 14 52
+qicImm 9 16 53 0 4 qW1
+qic 11 21 16 QZ 0 qLd
+qicImm 9 16 14 2 4 qW1
+qic 11 22 16 QZ 0 qLd
+qicImm 9 16 14 4 4 qW1
+qic 11 23 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+note u = a + dt_bias (R24), sp = softplus(u) -> R25
+qic 30 24 20 23 0 qAlu4
+qNum 30 20.0f32
+qNum 31 1.4426950408889634f32
+qNum 32 0.6931471805599453f32
+qNum 33 1.0f32
+qicImm 8 25 24 QZ 1 qAlu4
+bSp = qBssy
+qic 34 0 24 30 0x03f04000 qCmp
+skSp = qBraFwd 1
+qic 32 26 24 31 0 qAlu4
+qic 47 26 26 QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+qic 30 26 26 33 0 qAlu4
+qic 69 26 26 QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+qic 32 25 26 32 0 qAlu4
+qPatch skSp 1
+qBsync bSp
+note decay = exp(neg_exp_alog * sp) -> R27
+qic 32 27 22 25 0 qAlu4
+qic 32 27 27 31 0 qAlu4
+qic 47 27 27 QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+note beta = sigmoid(b) -> R28
+qNum 34 -1.4426950408889634f32
+qSig 28 21 34 33
+qicImm 9 16 14 6 4 qAlu4
+qic 12 QZ 16 27 0 qSt
+qicImm 9 16 53 6 4 qW1
+qic 12 QZ 16 28 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+
+note =========================================================================
+note u (20): fp8_b128_grouped8_strided -- 1-launch 8-expert FP8 MoE directly on raw safetensors slab
+note Args: x (R0:1), W_pool (R2:3), S_pool (R4:5), ids_lex[8] (R6:7),
+note       lut[256] (R8:9), C[8,N] (R10:11), K (48), N (52), x_stride (56).
+note Expert weight stride = 3,145,728 B (3 MB); expert scale stride = 192 f32 (768 B).
+note Grid: (ceil(N/32), 8, 1), Block: 256, SMEM: 17472.
+note =========================================================================
+fn qFp8B128Grouped8Strided to void
+qStart 6
+qParam 20 48
+qParam 21 52
+qParam 22 56
+qic 4 18 QZ QZ 38 qAlu4
+qicImm 9 16 14 8 4 qW1
+qic 11 52 16 QZ 0 qLd
+qMad 53 14 4 QZ
+qic 0 QZ QZ QZ 0 qW0
+qic 50 QZ 53 52 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qMadReg 55 18 22 QZ
+qLit 56 0
+qLit 57 256
+qLit 58 1088
+mSx = get q36Pc 0
+qIadd 52 56 14
+bX = qBssy
+qic 28 QZ 52 20 0 qCmp
+skX = qBraFwd 1
+qIadd 53 55 52
+qicImm 9 16 53 0 4 qW1
+qic 11 54 16 QZ 0 qLd
+qMad 53 52 4 58
+qic 0 QZ QZ QZ 0 qW0
+qic 50 QZ 53 54 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skX 1
+qBsync bX
+qIadd 56 56 57
+qic 28 QZ 56 20 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mSx get q36Pc 0 qAlu4
+qBar
+qicImm 9 16 18 6 4 qAlu4
+qic 11 23 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 17 52 14 QZ 4 qAlu4
+qic 18 39 14 QZ 15 qAlu4
+qMad 36 15 32 QZ
+qMad 36 52 2 36
+qLit 59 0xffffffff
+qIadd 59 21 59
+qic 17 13 20 QZ 7 qAlu4
+qMad 54 23 3145728 QZ
+qMad 37 23 192 QZ
+qMad 58 39 8 QZ
+note Row 0
+qMad 52 36 1 QZ
+qic 28 QZ 52 21 0 qCmp
+put q36Guard 0 1
+qMad 52 59 1 QZ
+qMadReg 32 52 20 58
+qIadd 32 32 54
+qicImm 9 24 32 2 1 qAlu4
+qic 17 35 52 QZ 7 qAlu4
+qMadReg 32 35 13 37
+qicImm 9 28 32 4 4 qAlu4
+note Row 1
+qLit 52 1
+qIadd 52 36 52
+qic 28 QZ 52 21 0 qCmp
+put q36Guard 0 1
+qMad 52 59 1 QZ
+qMadReg 32 52 20 58
+qIadd 32 32 54
+qicImm 9 26 32 2 1 qAlu4
+qic 17 35 52 QZ 7 qAlu4
+qMadReg 32 35 13 37
+qicImm 9 30 32 4 4 qAlu4
+qLit 59 1088
+qMad 32 39 32 59
+qNum 48 0.0f32
+qNum 49 0.0f32
+qLit 58 512
+qLit 57 1
+qLit 34 0
+mLoop = get q36Pc 0
+qic 56 16 24 QZ 0 qLdW1
+qic 56 52 26 QZ 0 qLd
+qic 11 35 28 QZ 0 qLd
+qic 11 37 30 QZ 0 qLd
+qic 58 40 32 QZ 0 qLd
+qic 58 44 32 QZ 16 qLd
+qic 0 QZ QZ QZ 0 qW0
+qicImm 8 60 16 QZ 1 qAlu1
+qicImm 8 61 17 QZ 1 qAlu1
+qicImm 8 59 52 QZ 1 qAlu1
+qicImm 8 38 53 QZ 1 qAlu1
+qNum 50 0.0f32
+qNum 51 0.0f32
+qFp8QuadMac 60 59 40
+qFp8QuadMac 61 38 44
+qic4 33 48 50 35 48 qAlu3
+qic4 33 49 51 37 49 qAlu4
+qic 0 QZ QZ QZ 0 qW1
+qicImm 9 24 57 24 128 qAlu1
+qicImm 9 26 57 26 128 qAlu1
+qicImm 9 28 57 28 4 qAlu1
+qicImm 9 30 57 30 4 qAlu1
+qic 14 32 32 58 0 qAlu1
+qic 14 34 34 57 0 qAlu4
+qic 28 QZ 34 13 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mLoop get q36Pc 0 qAlu4
+qWarpRedSum 48 52 8
+qWarpRedSum 49 52 8
+qLit 57 1
+qic 28 QZ 39 57 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+qMadReg 54 18 21 QZ
+qic 28 QZ 36 21 0 qCmp
+sk0 = qBraFwd 1
+qIadd 53 54 36
+qicImm 9 16 53 10 4 qAlu4
+qic 12 QZ 16 48 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch sk0 1
+qLit 52 1
+qIadd 36 36 52
+qic 28 QZ 36 21 0 qCmp
+sk1 = qBraFwd 1
+qIadd 53 54 36
+qicImm 9 16 53 10 4 qAlu4
+qic 12 QZ 16 49 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch sk1 1
+end
+
+note =========================================================================
+note v (21): router_top8_lex -- GPU Softmax + Top-8 + lexRank map + sigmoid(sh_gate)
+note Args: logits[256] (R0:1), ids_lex[8] (R2:3), wts[9] (R4:5),
+note       sh_gate_in[1] (R6:7), lex_map[256] (R8:9).
+note Grid: (1, 1, 1), Block: 256, SMEM: 2048.
+note =========================================================================
+fn qRouterTop8Lex to void
+qStart 7
+qicImm 9 16 14 0 4 qW1
+qic 11 20 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qicImm 8 21 20 QZ 1 qAlu4
+qWarpBflyMax 21 52
+qic 17 22 14 QZ 5 qAlu4
+qic 18 23 14 QZ 31 qAlu4
+qLit 57 1
+bM = qBssy
+qic 28 QZ 23 57 0 qCmp
+skM = qBraFwd 1
+qLit 58 1024
+qMad 53 22 4 58
+qic 50 QZ 53 21 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skM 1
+qBsync bM
+qBar
+qNum 24 -1000000000.0f32
+for w ulong 8
+qLit 58 add 1024 mul w 4
+qic 49 52 58 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 37 24 24 52 0 qAlu4
+end
+qNum 55 1.4426950408889634f32
+qic 31 25 20 24 0 qAlu4
+qExp 25 25 55
+qMad 53 14 4 QZ
+qic 50 QZ 53 25 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qicImm 8 26 25 QZ 1 qAlu4
+qWarpBflySum 26 52
+bS = qBssy
+qic 28 QZ 23 57 0 qCmp
+skS = qBraFwd 1
+qLit 58 1024
+qMad 53 22 4 58
+qic 50 QZ 53 26 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skS 1
+qBsync bS
+qBar
+qLit 58 8
+qic 28 QZ 14 58 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+bT0 = qBssy
+qic 28 QZ 14 57 0 qCmp
+skT0 = qBraFwd 1
+qNum 27 0.0f32
+for w ulong 8
+qLit 58 add 1024 mul w 4
+qic 49 52 58 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 30 27 27 52 0 qAlu4
+end
+qic 40 27 27 QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+qNum 28 0.0f32
+qLit 30 0
+qLit 31 8
+qLit 32 1
+qLit 33 256
+qNum 34 -1.0f32
+mTop = get q36Pc 0
+qNum 35 -1.0f32
+qLit 36 0
+qLit 37 0
+mScan = get q36Pc 0
+qMad 53 37 4 QZ
+qic 49 52 53 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 34 0 52 35 0x03f04000 qCmp
+put q36Guard 0 1
+qicImm 8 35 52 QZ 1 qAlu4
+put q36Guard 0 1
+qicImm 8 36 37 QZ 1 qAlu4
+qIadd 37 37 32
+qic 28 QZ 37 33 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mScan get q36Pc 0 qAlu4
+qMad 53 36 4 QZ
+qic 50 QZ 53 34 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qic 32 35 35 27 0 qAlu4
+qic 30 28 28 35 0 qAlu4
+note Map best expert id R36 -> lexRank via lex_map[R36] (R8:9)
+qicImm 9 16 36 8 4 qAlu4
+qic 11 52 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qicImm 9 16 30 2 4 qAlu4
+qic 12 QZ 16 52 0 qSt
+note Wait for the expert ID store to consume R16:R17 before forming the weight address.
+qicImm 9 16 30 4 4 qW1
+qic 12 QZ 16 35 0 qSt
+note Broadcast routed lexRank into SMEM[1056 + R30*4] for active GPU Arboris L+1 prefetch
+qLit 58 1056
+qMad 53 30 4 58
+qic 50 QZ 53 52 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qIadd 30 30 32
+qic 28 QZ 30 31 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mTop get q36Pc 0 qAlu4
+qic 40 28 28 QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+for k ulong 8
+qLit 30 k
+qicImm 9 16 30 4 4 qAlu4
+qic 11 52 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 32 52 52 28 0 qAlu4
+qic 12 QZ 16 52 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+note Compute wts[8] = sigmoid(sh_gate_in[0])
+qLit 30 0
+qicImm 9 16 30 6 4 qAlu4
+qic 11 52 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qNum 34 -1.4426950408889634f32
+qNum 35 1.0f32
+qSig 52 52 34 35
+qLit 30 8
+qicImm 9 16 30 4 4 qAlu4
+qic 12 QZ 16 52 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+note Also write ids[8] = 256 so grouped9 launches execute shared expert in parallel!
+qLit 52 256
+qicImm 9 16 30 2 4 qAlu4
+qic 12 QZ 16 52 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skT0 1
+qBsync bT0
+note Active GPU Arboris L+1 L2/DRAM touch (0 extra launches, 0 BAR.SYNC, 8 lanes in warp 0 = 1 lane per routed expert!)
+qLit 57 1
+qic 28 QZ 13 57 0 qCmp
+put q36Guard 0 2
+qic 45 QZ QZ QZ 0 qSafe
+qLit 58 1056
+qMad 53 14 4 58
+qic 49 20 53 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qicImm 9 16 20 10 4 qAlu4
+qic 11 21 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qLit 33 256
+qic 28 QZ 21 33 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+qicImm 9 16 21 12 1048576 qAlu4
+qic 11 40 16 QZ 0 qLd
+end
+
+note =========================================================================
+note w (22): fa_prep_kv_gpu -- Exact per-head k_norm + partial RoPE (dim=64) + KV cache append
+note Args: K_in[2,256] (R0:1), V_in[2,256] (R2:3), k_norm[256] (R4:5),
+note       rope[128,64] (R6:7), K_cache[128,2,256] (R8:9), V_cache[128,2,256] (R10:11),
+note       pos_ptr[1] (R12:13).
+note Grid: (2, 1, 1), Block: 256 (kh = blockIdx.x, d = tid), SMEM: 1088.
+note =========================================================================
+fn qFaPrepKvGpu to void
+qKvLoad 256
+qRopeNorm 8 false
+qPartialRope 64 6
+qKvAppend 512 8 10
+end
+
+fn qKvLoad width ulong to void
+qStart 7
+note Load pos = pos_ptr[0] (R20)
+qLit 52 0
+qicImm 9 16 52 12 4 qW1
+qic 11 20 16 QZ 0 qLd
+note Load k_val (R21), v_val (R22), kw (R23)
+qMad 24 15 width 14
+qicImm 9 16 24 0 4 qW1
+qic 11 21 16 QZ 0 qLd
+qicImm 9 16 24 2 4 qW1
+qic 11 22 16 QZ 0 qLd
+qicImm 9 16 14 4 4 qW1
+qic 11 23 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+end
+
+note Query and key share the 256-wide reduction. The batched query
+note predicates the partial store instead of branching around it.
+fn qRopeNorm warps ulong predicated bool to void
+qic 32 48 21 21 0 qAlu4
+qWarpRedSum 48 52 16
+qic 18 52 14 QZ 31 qAlu4
+qic 17 53 14 QZ 5 qAlu4
+qLit 55 1024
+qLit 57 1
+if predicated
+qic 28 QZ 52 57 0 qCmp
+qMad 53 53 4 55
+put q36Guard 0 2
+qic 50 QZ 53 48 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+else
+bKw = qBssy
+qic 28 QZ 52 57 0 qCmp
+skKw = qBraFwd 1
+qMad 53 53 4 55
+qic 50 QZ 53 48 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skKw 1
+qBsync bKw
+end
+qBar
+qNum 48 0.0f32
+for w ulong warps bound 8
+qLit 56 add 1024 mul w 4
+qic 49 49 56 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 30 48 48 49 0 qAlu4
+end
+qNum 49 0.00390625f32
+qNum 50 0.000001f32
+qic4 33 48 48 49 50 qAlu4
+qic 41 49 48 QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+qNum 50 1.0f32
+qic 30 23 23 50 0 qAlu4
+qic 32 21 21 49 0 qAlu4
+qic 32 21 21 23 0 qAlu4
+note Stage the normalized row in SMEM for paired reads.
+qMad 53 14 4 QZ
+qic 50 QZ 53 21 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qBar
+end
+
+fn qPartialRope rotary ulong tableReg ulong to void
+halfRot = div rotary 2
+qLit 57 rotary
+bRp = qBssy
+qic 28 QZ 14 57 0 qCmp
+skRp = qBraFwd 1
+qic 18 25 14 QZ sub halfRot 1 qAlu4
+qMad 26 20 rotary 25
+qicImm 9 16 26 tableReg 4 qW1
+qic 11 27 16 QZ 0 qLd
+qLit 52 halfRot
+qIadd 28 26 52
+qicImm 9 16 28 tableReg 4 qW1
+qic 11 29 16 QZ 0 qLd
+qMad 53 25 4 QZ
+qic 49 30 53 QZ 0 qLd
+qIadd 54 25 52
+qMad 54 54 4 QZ
+qic 49 31 54 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+note If d < 32: x0*c - x1*s; else: x1*c + x0*s
+qic 32 32 30 27 0 qAlu4
+qic 32 33 31 29 0 qAlu4
+qic 31 32 32 33 0 qAlu4
+qic 32 34 31 27 0 qAlu4
+qic4 33 34 30 29 34 qAlu4
+qic 28 QZ 14 52 0 qCmp
+qicImm 8 21 32 QZ 1 qAlu4
+put q36Guard 0 1
+qicImm 8 21 34 QZ 1 qAlu4
+qPatch skRp 1
+qBsync bRp
+end
+
+note Store K_rot and V into KV cache at pos*512 + kh*256 + d
+fn qKvAppend stride ulong keyReg ulong valueReg ulong to void
+qMad 25 20 stride 24
+qicImm 9 16 25 keyReg 4 qAlu4
+qic 12 QZ 16 21 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qicImm 9 16 25 valueReg 4 qAlu4
+qic 12 QZ 16 22 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+
+note =========================================================================
+note x (23): fa_attend_gpu -- Exact per-head q_norm + partial RoPE + GQA + sigmoid(gate)
+note Args: QG_in[16,512] (R0:1), q_norm[256] (R2:3), rope[128,64] (R4:5),
+note       K_cache[128,2,256] (R6:7), V_cache[128,2,256] (R8:9),
+note       Y_out[16,256] (R10:11), pos_ptr[1] (R12:13).
+note Grid: (16, 1, 1), Block: 256 (h = blockIdx.x, d = tid), SMEM: 1088.
+note =========================================================================
+fn qFaAttendGpu to void
+qStart 7
+qLit 52 0
+qicImm 9 16 52 12 4 qW1
+qic 11 20 16 QZ 0 qLd
+qMad 24 15 512 14
+qicImm 9 16 24 0 4 qW1
+qic 11 21 16 QZ 0 qLd
+qLit 52 256
+qIadd 25 24 52
+qicImm 9 16 25 0 4 qW1
+qic 11 22 16 QZ 0 qLd
+qicImm 9 16 14 2 4 qW1
+qic 11 23 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+note Per-head RMSNorm(1 + q_norm) across 256 threads
+qic 32 48 21 21 0 qAlu4
+qWarpRedSum 48 52 16
+qic 18 52 14 QZ 31 qAlu4
+qic 17 53 14 QZ 5 qAlu4
+qLit 55 1024
+qLit 57 1
+bQw = qBssy
+qic 28 QZ 52 57 0 qCmp
+skQw = qBraFwd 1
+qMad 53 53 4 55
+qic 50 QZ 53 48 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skQw 1
+qBsync bQw
+qBar
+qNum 48 0.0f32
+for w ulong 8
+qLit 56 add 1024 mul w 4
+qic 49 49 56 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 30 48 48 49 0 qAlu4
+end
+qNum 49 0.00390625f32
+qNum 50 0.000001f32
+qic4 33 48 48 49 50 qAlu4
+qic 41 49 48 QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+qNum 50 1.0f32
+qic 30 23 23 50 0 qAlu4
+qic 32 21 21 49 0 qAlu4
+qic 32 21 21 23 0 qAlu4
+note Partial RoPE (d < 64)
+qMad 53 14 4 QZ
+qic 50 QZ 53 21 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qBar
+qLit 57 64
+bQr = qBssy
+qic 28 QZ 14 57 0 qCmp
+skQr = qBraFwd 1
+qic 18 25 14 QZ 31 qAlu4
+qMad 26 20 64 25
+qicImm 9 16 26 4 4 qW1
+qic 11 27 16 QZ 0 qLd
+qLit 52 32
+qIadd 28 26 52
+qicImm 9 16 28 4 4 qW1
+qic 11 29 16 QZ 0 qLd
+qMad 53 25 4 QZ
+qic 49 30 53 QZ 0 qLd
+qIadd 54 25 52
+qMad 54 54 4 QZ
+qic 49 31 54 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 32 32 30 27 0 qAlu4
+qic 32 33 31 29 0 qAlu4
+qic 31 32 32 33 0 qAlu4
+qic 32 34 31 27 0 qAlu4
+qic4 33 34 30 29 34 qAlu4
+qic 28 QZ 14 52 0 qCmp
+qicImm 8 21 32 QZ 1 qAlu4
+put q36Guard 0 1
+qicImm 8 21 34 QZ 1 qAlu4
+qPatch skQr 1
+qBsync bQr
+note Scale Q by 1/sqrt(256) = 0.0625; online softmax over t = 0..pos
+qNum 50 0.0625f32
+qic 32 21 21 50 0 qAlu4
+qic 17 24 15 QZ 3 qAlu4
+qMad 24 24 256 14
+qLit 25 1
+qIadd 26 20 25
+qLit 27 0
+qNum 28 -1000000000.0f32
+qNum 29 0.0f32
+qNum 30 0.0f32
+qNum 31 1.4426950408889634f32
+mAtt = get q36Pc 0
+qMad 32 27 512 24
+qicImm 9 16 32 6 4 qW1
+qic 11 33 16 QZ 0 qLd
+qicImm 9 16 32 8 4 qW1
+qic 11 34 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 32 48 21 33 0 qAlu4
+qWarpRedSum 48 52 16
+qic 18 52 14 QZ 31 qAlu4
+qic 17 53 14 QZ 5 qAlu4
+qLit 55 1024
+qLit 57 1
+bAt = qBssy
+qic 28 QZ 52 57 0 qCmp
+skAt = qBraFwd 1
+qMad 53 53 4 55
+qic 50 QZ 53 48 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skAt 1
+qBsync bAt
+qBar
+qNum 48 0.0f32
+for w ulong 8
+qLit 56 add 1024 mul w 4
+qic 49 49 56 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 30 48 48 49 0 qAlu4
+end
+qBar
+note Online softmax: m_new = max(m, score), alpha = exp(m - m_new), p = exp(score - m_new)
+qic 37 35 28 48 0 qAlu4
+qic 31 36 28 35 0 qAlu4
+qExp 36 36 31
+qic 31 37 48 35 0 qAlu4
+qExp 37 37 31
+qic 32 29 29 36 0 qAlu4
+qic 30 29 29 37 0 qAlu4
+qic 32 30 30 36 0 qAlu4
+qic4 33 30 37 34 30 qAlu4
+qicImm 8 28 35 QZ 1 qAlu4
+qIadd 27 27 25
+qic 28 QZ 27 26 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mAtt get q36Pc 0 qAlu4
+note Output: Y[h*256 + d] = (acc / l) * sigmoid(gate)
+qic 40 29 29 QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+qic 32 30 30 29 0 qAlu4
+qNum 38 -1.4426950408889634f32
+qNum 39 1.0f32
+qSig 35 22 38 39
+qic 32 30 30 35 0 qAlu4
+qMad 24 15 256 14
+qicImm 9 16 24 10 4 qAlu4
+qic 12 QZ 16 30 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+
+note =========================================================================
+note y (28): fa_prep_q_dec_gpu -- Exact per-head q_norm + partial RoPE + *0.0625 -> Q_rot[16,256]
+note Args: QG_in[16,512] (R0:1), q_norm[256] (R2:3), rope[131072,64] (R4:5),
+note       Q_rot[16,256] (R6:7), pos_ptr[1] (R8:9).
+note Grid: (16, 1, 1), Block: 256 (h = blockIdx.x, d = tid), SMEM: 1088.
+note =========================================================================
+fn qFaPrepQDecGpu to void
+qQueryLoad 256
+qRopeNorm 8 false
+qPartialRope 64 4
+qQueryStore 256
+end
+
+fn qQueryLoad width ulong to void
+qStart 5
+qLit 52 0
+qicImm 9 16 52 8 4 qW1
+qic 11 20 16 QZ 0 qLd
+qMad 24 15 mul width 2 14
+qicImm 9 16 24 0 4 qW1
+qic 11 21 16 QZ 0 qLd
+qicImm 9 16 14 2 4 qW1
+qic 11 23 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+end
+
+fn qQueryStore width ulong to void
+qNum 50 0.0625f32
+qic 32 21 21 50 0 qAlu4
+qMad 24 15 width 14
+qicImm 9 16 24 6 4 qAlu4
+qic 12 QZ 16 21 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+
+note =========================================================================
+note z (29): fa_attend_split_f32 -- Warp-only Split-K (S=48) F32 Flash-Decoding
+note   One warp per head and partition. Eight channels per lane.
+note Args: Q_rot[16,256] (R0:1), K_cache[131072,2,256] (R2:3), V_cache[131072,2,256] (R4:5),
+note       O_part[16,48,256] (R6:7), ml_part[16,48,2] (R8:9), pos_ptr[1] (R10:11).
+note Grid: (16, 48, 1), Block: 32 (h=ctax, s=ctay, lane=tid), SMEM: 0.
+note =========================================================================
+fn qFaAttendSplitF32 to void
+qSplitInit 256 8
+qSplitAttend 48
+qSplitWrite 48 256 8
+end
+
+fn qSplitInit width ulong perLane ulong to void
+qStart 6
+qic 17 12 15 QZ 3 qAlu4
+qLit 52 0
+qicImm 9 16 52 10 4 qW1
+qic 11 13 16 QZ 0 qLd
+qMad 52 15 width QZ
+qMad 52 14 perLane 52
+qicImm 9 16 52 0 4 qW1
+qic 57 20 16 QZ 0 qLd
+qic 57 24 16 QZ 16 qLd
+qic 0 QZ QZ QZ 0 qW0
+qLit 52 1
+qIadd 13 13 52
+qMad 54 18 mul width 2 QZ
+qMad 54 12 width 54
+qMad 54 14 perLane 54
+qicImm 9 48 54 2 4 qAlu4
+qicImm 9 50 54 4 4 qAlu4
+for j ulong 8
+qNum add 28 j 0.0f32
+end
+qNum 36 -1000000000.0f32
+qNum 37 0.0f32
+qNum 38 1.4426950408889634f32
+qicImm 8 0 18 QZ 1 qAlu4
+end
+
+fn qSplitAttend splits ulong to void
+qLit 1 splits
+qLit 19 mul splits 2
+qIadd 12 0 1
+bPair = qBssy
+qic 28 QZ 12 13 0 qCmp
+skPair = qBraFwd 1
+mPair = get q36Pc 0
+qic 57 40 48 QZ 0 qLdW1
+qic 57 44 48 QZ 16 qLd
+qic 57 52 48 QZ mul splits 2048 qLd
+qic 57 56 48 QZ add mul splits 2048 16 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 32 2 20 40 0 qAlu1
+qic 32 10 20 52 0 qAlu4
+for j ulong 7
+qic4 33 2 add 21 j add 41 j 2 qAlu1
+qic4 33 10 add 21 j add 53 j 10 qAlu4
+end
+qWarpBflySum 2 3
+qWarpBflySum 10 11
+qic 37 3 36 2 0 qAlu4
+qic 37 3 3 10 0 qAlu4
+qic 31 4 36 3 0 qAlu4
+qExp 4 4 38
+qic 31 5 2 3 0 qAlu4
+qExp 5 5 38
+qic 31 11 10 3 0 qAlu4
+qExp 11 11 38
+qic 57 40 50 QZ 0 qLd
+qic 57 44 50 QZ 16 qLd
+qic 57 52 50 QZ mul splits 2048 qLd
+qic 57 56 50 QZ add mul splits 2048 16 qLd
+qic 32 37 37 4 0 qAlu4
+qic 30 37 37 5 0 qAlu4
+qic 30 37 37 11 0 qAlu4
+qicImm 8 36 3 QZ 1 qAlu4
+for j ulong 7
+qic 32 add 28 j add 28 j 4 0 qAlu1
+end
+qic 32 35 35 4 0 qAlu4
+qic 0 QZ QZ QZ 0 qW0
+for j ulong 7
+qic4 33 add 28 j 5 add 40 j add 28 j qAlu1
+end
+qic4 33 35 5 47 35 qAlu4
+for j ulong 7
+qic4 33 add 28 j 11 add 52 j add 28 j qAlu1
+end
+qic4 33 35 11 59 35 qAlu4
+qic 0 QZ QZ QZ 0 qW1
+qicImm 9 48 19 48 2048 qAlu1
+qicImm 9 50 19 50 2048 qAlu1
+qIadd 0 0 19
+qIadd 12 0 1
+qic 28 QZ 12 13 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mPair get q36Pc 0 qAlu4
+qPatch skPair 1
+qBsync bPair
+bTail = qBssy
+qic 28 QZ 0 13 0 qCmp
+skTail = qBraFwd 1
+qic 57 40 48 QZ 0 qLdW1
+qic 57 44 48 QZ 16 qLd
+qic 57 52 50 QZ 0 qLd
+qic 57 56 50 QZ 16 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 32 2 20 40 0 qAlu4
+for j ulong 7
+qic4 33 2 add 21 j add 41 j 2 qAlu4
+end
+qWarpBflySum 2 3
+qic 37 3 36 2 0 qAlu4
+qic 31 4 36 3 0 qAlu4
+qExp 4 4 38
+qic 31 5 2 3 0 qAlu4
+qExp 5 5 38
+qic 32 37 37 4 0 qAlu4
+qic 30 37 37 5 0 qAlu4
+qicImm 8 36 3 QZ 1 qAlu4
+for j ulong 7
+qic 32 add 28 j add 28 j 4 0 qAlu1
+end
+qic 32 35 35 4 0 qAlu4
+for j ulong 7
+qic4 33 add 28 j 5 add 52 j add 28 j qAlu1
+end
+qic4 33 35 5 59 35 qAlu4
+qPatch skTail 1
+qBsync bTail
+end
+
+fn qSplitWrite splits ulong width ulong perLane ulong to void
+qMad 52 15 splits 18
+qMad 53 52 width QZ
+qMad 53 14 perLane 53
+for j ulong perLane bound 8
+qLit 54 j
+qIadd 54 53 54
+qicImm 9 16 54 6 4 qAlu4
+qic 12 QZ 16 add 28 j 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+qLit 57 1
+qic 28 QZ 14 57 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+qMad 53 52 2 QZ
+qicImm 9 16 53 8 4 qAlu4
+qic 12 QZ 16 36 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qIadd 53 53 57
+qicImm 9 16 53 8 4 qAlu4
+qic 12 QZ 16 37 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+
+note =========================================================================
+note A (30): fa_reduce_gate_dec -- Split-K combine + fused sigmoid(gate) on QG_in[16,512]
+note Args: O_part[16,S,256] (R0:1), ml_part[16,S,2] (R2:3), QG_in[16,512] (R4:5), out[16,256] (R6:7), S (32).
+note Grid: (16, 1, 1), Block: 256, SMEM: 0.
+note =========================================================================
+fn qFaRedMax to void
+qicImm 8 16 10 QZ 1 qAlu1
+qicImm 8 17 11 QZ 1 qAlu4
+qNum 22 -1000000000.0f32
+qLit 23 0
+qLit 24 4
+qLit 25 1
+qLit 43 3
+qLit 44 1
+qIadd 42 23 43
+bM4 = qBssy
+qic 28 QZ 42 20 0 qCmp
+skM4 = qBraFwd 1
+mMax4 = get q36Pc 0
+qic 11 30 16 QZ 0 qLd
+qic 11 31 16 QZ 8 qLd
+qic 11 32 16 QZ 16 qLd
+qic 11 33 16 QZ 24 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 37 22 22 30 0 qAlu4
+qic 37 22 22 31 0 qAlu4
+qic 37 22 22 32 0 qAlu4
+qic 37 22 22 33 0 qAlu4
+qicImm 9 16 44 16 32 qAlu4
+qIadd 23 23 24
+qIadd 42 23 43
+qic 28 QZ 42 20 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mMax4 get q36Pc 0 qAlu4
+qPatch skM4 1
+qBsync bM4
+bMt = qBssy
+qic 28 QZ 23 20 0 qCmp
+skMt = qBraFwd 1
+mMaxT = get q36Pc 0
+qic 11 30 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 37 22 22 30 0 qAlu4
+qicImm 9 16 44 16 8 qAlu4
+qIadd 23 23 25
+qic 28 QZ 23 20 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mMaxT get q36Pc 0 qAlu4
+qPatch skMt 1
+qBsync bMt
+end
+
+fn qFaRedComb to void
+qicImm 8 16 10 QZ 1 qAlu1
+qicImm 8 17 11 QZ 1 qAlu1
+qicImm 8 18 12 QZ 1 qAlu1
+qicImm 8 19 13 QZ 1 qAlu4
+qNum 26 0.0f32
+qNum 27 0.0f32
+qNum 28 1.4426950408889634f32
+qLit 23 0
+qIadd 42 23 43
+bC4 = qBssy
+qic 28 QZ 42 20 0 qCmp
+skC4 = qBraFwd 1
+mComb4 = get q36Pc 0
+qic 11 30 16 QZ 0 qLdB2
+qic 11 31 16 QZ 4 qLdB2
+qic 11 32 16 QZ 8 qLdB2
+qic 11 33 16 QZ 12 qLdB2
+qic 11 34 16 QZ 16 qLdB2
+qic 11 35 16 QZ 20 qLdB2
+qic 11 36 16 QZ 24 qLdB2
+qic 11 37 16 QZ 28 qLdB2
+qic 11 38 18 QZ 0 qLd
+qic 11 39 18 QZ 1024 qLd
+qic 11 40 18 QZ 2048 qLd
+qic 11 41 18 QZ 3072 qLd
+qic 0 QZ QZ QZ 0 qW2
+qic 31 30 30 22 0 qAlu1
+qic 31 32 32 22 0 qAlu1
+qic 31 34 34 22 0 qAlu1
+qic 31 36 36 22 0 qAlu4
+qic 32 30 30 28 0 qAlu1
+qic 32 32 32 28 0 qAlu1
+qic 32 34 34 28 0 qAlu1
+qic 32 36 36 28 0 qAlu4
+qic 47 30 30 QZ 0 qMufu
+qic 47 32 32 QZ 0 qMufu
+qic 47 34 34 QZ 0 qMufu
+qic 47 36 36 QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+qic4 33 27 31 30 27 qAlu1
+qic4 33 26 38 30 26 qAlu4
+qic4 33 27 33 32 27 qAlu1
+qic4 33 26 39 32 26 qAlu4
+qic4 33 27 35 34 27 qAlu1
+qic4 33 26 40 34 26 qAlu4
+qic4 33 27 37 36 27 qAlu1
+qic4 33 26 41 36 26 qAlu4
+qicImm 9 16 44 16 32 qAlu1
+qicImm 9 18 44 18 4096 qAlu4
+qIadd 23 23 24
+qIadd 42 23 43
+qic 28 QZ 42 20 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mComb4 get q36Pc 0 qAlu4
+qPatch skC4 1
+qBsync bC4
+bCt = qBssy
+qic 28 QZ 23 20 0 qCmp
+skCt = qBraFwd 1
+mCombT = get q36Pc 0
+qic 11 30 16 QZ 0 qLd
+qic 11 31 16 QZ 4 qLd
+qic 11 32 18 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 31 33 30 22 0 qAlu4
+qExp 33 33 28
+qic4 33 27 31 33 27 qAlu4
+qic4 33 26 32 33 26 qAlu4
+qicImm 9 16 44 16 8 qAlu1
+qicImm 9 18 44 18 1024 qAlu4
+qIadd 23 23 25
+qic 28 QZ 23 20 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mCombT get q36Pc 0 qAlu4
+qPatch skCt 1
+qBsync bCt
+end
+
+fn qFaReduceGateDec to void
+qSplitStats 256
+qFaRedComb
+qSplitGate 256
+end
+
+fn qSplitStats width ulong to void
+qStart 4
+qParam 20 32
+qMadReg 21 15 20 QZ
+qMad 25 21 2 QZ
+qicImm 9 10 25 2 4 qAlu4
+qMad 25 21 width 14
+qicImm 9 12 25 0 4 qAlu4
+qFaRedMax
+end
+
+fn qSplitGate width ulong to void
+qic 40 27 27 QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+qic 32 26 26 27 0 qAlu4
+qMad 33 15 mul width 2 14
+qLit 37 width
+qIadd 33 33 37
+qicImm 9 16 33 4 4 qW1
+qic 11 34 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qNum 35 -1.4426950408889634f32
+qNum 36 1.0f32
+qSig 34 34 35 36
+qic 32 26 26 34 0 qAlu4
+qMad 29 15 256 14
+qicImm 9 16 29 6 4 qAlu4
+qic 12 QZ 16 26 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+
+note Helper: quantize 32 weights (1 per lane) in R24 -> pack 4 u32s to W_w4, return f32 scale in R25
+fn qQuant32Pack dstOffReg ulong to void
+note abs_w = R24 & 0x7fffffff -> warp max in R25
+qic 18 25 24 QZ 0x7fffffff qAlu4
+qWarpBflyMax 25 52
+note scale = bf16(max_abs * (1/7)), inv_scale = (scale > 1e-12) ? (1 / scale) : 0
+qNum 26 0.142857142857f32
+qNum 28 0.000000000001f32
+qic 32 26 25 26 0 qAlu4
+qic 18 26 26 QZ 0xffff0000 qAlu4
+qNum 29 0.0f32
+bNz = qBssy
+qic 34 0 26 28 0x03f04000 qCmp
+skNz = qBraFwd 2
+qic 40 29 26 QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+qPatch skNz 2
+qBsync bNz
+note q_f = clamp(w * inv_scale + 8.5, 0.0, 15.0), q = int(q_f) in 0..15 -> R30
+qNum 28 8.5f32
+qic4 33 30 24 29 28 qAlu4
+qNum 28 0.0f32
+qic 37 30 30 28 0 qAlu4
+qNum 28 15.0f32
+qic 36 30 30 28 0 qAlu4
+qic 39 30 30 QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+note Pack 8 nibbles across lanes (lane & 7 == 0..7) via SHFL.BFLY 1, 2, 4 + IMAD/IADD3
+qic 42 52 30 QZ 1 qShfl
+qic 0 QZ QZ QZ 0 qW0
+qMad 30 52 16 30
+qic 42 52 30 QZ 2 qShfl
+qic 0 QZ QZ QZ 0 qW0
+qMad 30 52 256 30
+qic 42 52 30 QZ 4 qShfl
+qic 0 QZ QZ QZ 0 qW0
+qMad 30 52 65536 30
+note Lanes (lane & 7) == 0 write 1 u32 at W_w4 + (dstOffReg + (lane >> 3)) * 4
+qic 18 31 19 QZ 7 qAlu4
+qLit 57 1
+bSt = qBssy
+qic 28 QZ 31 57 0 qCmp
+skSt = qBraFwd 1
+qic 17 52 19 QZ 3 qAlu4
+qIadd 52 dstOffReg 52
+qicImm 9 16 52 6 4 qAlu4
+qic 12 QZ 16 30 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skSt 1
+qBsync bSt
+note Return f32 scale in R25
+qicImm 8 25 26 QZ 1 qAlu4
+end
+
+note Helper: extract byte (lane & 3) from u32 R46 into R46 (0..255) using only SHR.I + AND.I
+fn qExtractLaneByte to void
+qic 18 49 19 QZ 3 qAlu4
+qic 18 50 46 QZ 255 qAlu4
+qic 17 51 46 QZ 8 qAlu4
+qic 17 52 46 QZ 16 qAlu4
+qic 17 53 46 QZ 24 qAlu4
+qic 18 51 51 QZ 255 qAlu4
+qic 18 52 52 QZ 255 qAlu4
+qic 18 53 53 QZ 255 qAlu4
+qicImm 8 46 50 QZ 1 qAlu4
+qLit 57 1
+qic 28 QZ 49 57 0 qCmp
+put q36Guard 0 1
+qicImm 8 46 51 QZ 1 qAlu4
+qLit 57 2
+qic 28 QZ 49 57 0 qCmp
+put q36Guard 0 1
+qicImm 8 46 52 QZ 1 qAlu4
+qLit 57 3
+qic 28 QZ 49 57 0 qCmp
+put q36Guard 0 1
+qicImm 8 46 53 QZ 1 qAlu4
+end
+
+note =========================================================================
+note y (24): fp8_to_w4_b32_quant -- On-GPU FP8 block-128 -> W4 block-32 quantizer
+note Args: W_fp8[N,K] (R0:1), S_fp8[N/128,K/128] (R2:3), lut[256] (R4:5),
+note       W_w4[N,K/8] u32 (R6:7), S_w4[N,K/64] u32 packed BF16 (R8:9), K (40), N (44).
+note Grid: (ceil(N/4), 1, 1), Block: 128 (4 warps, 1 warp/row), SMEM: 1024 (LUT).
+note =========================================================================
+fn qFp8ToW4B32Quant to void
+qStart 5
+qParam 20 40
+qParam 21 44
+note Stage 256-entry FP8 LUT into SMEM[0..1023] (2 entries/thread for Block=128)
+qicImm 9 16 14 4 4 qW1
+qic 11 52 16 QZ 0 qLd
+qLit 54 128
+qIadd 55 14 54
+qicImm 9 16 55 4 4 qW1
+qic 11 53 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qMad 56 14 4 QZ
+qic 50 QZ 56 52 0 qSt
+qMad 57 55 4 QZ
+qic 50 QZ 57 53 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qBar
+note warp = tid >> 5 (R18), lane = tid & 31 (R19), row = blockIdx.x * 4 + warp (R22)
+qic 17 18 14 QZ 5 qAlu4
+qic 18 19 14 QZ 31 qAlu4
+qMad 22 15 4 18
+qic 28 QZ 22 21 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+note Precompute row offsets: w8Row = row * (K >> 3) (R36), s64Row = row * (K >> 6) (R37)
+note fp8ScaleRow = (row >> 7) * (K >> 7) (R38), nPairs = K >> 6 (R39)
+qic 17 36 20 QZ 3 qAlu4
+qMadReg 36 22 36 QZ
+qic 17 39 20 QZ 6 qAlu4
+qMadReg 37 22 39 QZ
+qic 17 38 22 QZ 7 qAlu4
+qic 17 52 20 QZ 7 qAlu4
+qMadReg 38 38 52 QZ
+qMadReg 40 22 20 QZ
+note Loop bp = 0 .. nPairs-1 (R41): each pair = 64 weights -> 8 u32 W_w4 + 1 u32 packed BF16 S_w4
+qLit 41 0
+qLit 42 1
+mBp = get q36Pc 0
+note Half 0: col = bp * 64 + lane (R43)
+qMad 43 41 64 19
+qIadd 44 40 43
+qic 17 45 44 QZ 2 qAlu4
+qicImm 9 16 45 0 4 qW1
+qic 11 46 16 QZ 0 qLd
+qic 17 47 43 QZ 7 qAlu4
+qIadd 47 38 47
+qicImm 9 16 47 2 4 qW1
+qic 11 48 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qExtractLaneByte
+qMad 46 46 4 QZ
+qic 49 24 46 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 32 24 24 48 0 qAlu4
+qMad 58 41 8 36
+qQuant32Pack 58
+qic 17 34 25 QZ 16 qAlu4
+note Half 1: col = bp * 64 + 32 + lane (R43)
+qLit 52 32
+qIadd 43 43 52
+qIadd 44 40 43
+qic 17 45 44 QZ 2 qAlu4
+qicImm 9 16 45 0 4 qW1
+qic 11 46 16 QZ 0 qLd
+qic 17 47 43 QZ 7 qAlu4
+qIadd 47 38 47
+qicImm 9 16 47 2 4 qW1
+qic 11 48 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qExtractLaneByte
+qMad 46 46 4 QZ
+qic 49 24 46 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 32 24 24 48 0 qAlu4
+qLit 52 4
+qIadd 58 58 52
+qQuant32Pack 58
+qic 18 35 25 QZ 0xffff0000 qAlu4
+qIadd 34 34 35
+note Lane 0 writes packed BF16 scale u32 to S_w4[s64Row + bp]
+qLit 57 1
+bSc = qBssy
+qic 28 QZ 19 57 0 qCmp
+skSc = qBraFwd 1
+qIadd 52 37 41
+qicImm 9 16 52 8 4 qAlu4
+qic 12 QZ 16 34 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skSc 1
+qBsync bSc
+qIadd 41 41 42
+qic 28 QZ 41 39 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mBp get q36Pc 0 qAlu4
+end
+
+note Helper: fast LDG.E.128 SMEM staging of x[0..K-1] (K % 2048 == 0, Block=256)
+note Clobbers: R16:17, R18:19, R24..31, R52..59. Preserves R0:1..R15, R20..22.
+fn qStageX128 xPtrReg ulong kReg ulong xOffReg ulong to void
+qLit 56 0
+qLit 57 2048
+mSx = get q36Pc 0
+qMad 52 14 4 56
+if ne xOffReg QZ
+qIadd 52 52 xOffReg
+end
+qLit 58 1024
+qIadd 53 52 58
+qicImm 9 16 52 xPtrReg 4 qAlu4
+qicImm 9 18 53 xPtrReg 4 qAlu4
+qic 57 24 16 QZ 0 qcw 2 0 7 0 1
+qic 57 28 18 QZ 0 qcw 2 0 7 0 1
+qic 0 QZ QZ QZ 0 qW0
+qMad 54 14 4 56
+qMad 54 54 4 QZ
+qLit 58 4096
+qIadd 55 54 58
+qLit 59 4
+for j ulong 4
+qic 50 QZ 54 add 24 j 0 qSt
+qic 50 QZ 55 add 28 j 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+if lt j 3
+qIadd 54 54 59
+qIadd 55 55 59
+end
+end
+qIadd 56 56 57
+qic 28 QZ 56 kReg 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mSx get q36Pc 0 qAlu4
+qBar
+end
+
+note =========================================================================
+note Shared 4-row-per-warp W4 block-32 inner loop (K % 1024 == 0, N % 32 == 0, zero-stall 4x LDG.E.128!)
+note =========================================================================
+fn qW4Loop4R to void
+for r ulong 4
+qNum add 48 r 0.0f32
+end
+mLoop = get q36Pc 0
+qic 57 24 0 QZ 0 qcw 2 0 7 0 1
+qic 57 28 2 QZ 0 qcw 2 0 7 0 1
+qic 57 32 4 QZ 0 qcw 2 0 7 0 1
+qic 57 36 6 QZ 0 qcw 2 0 7 0 1
+qic 17 60 11 QZ 1 qAlu4
+qMad 60 21 16 60
+qMadReg 52 18 20 60
+qicImm 9 52 52 16 4 qAlu4
+qicImm 9 54 20 52 4 qAlu4
+qicImm 9 56 20 54 4 qAlu4
+qicImm 9 58 20 56 4 qAlu4
+qic 11 12 52 QZ 0 qcw 2 0 7 0 1
+qic 11 13 54 QZ 0 qcw 2 0 7 0 1
+qic 11 14 56 QZ 0 qcw 2 0 7 0 1
+qic 11 15 58 QZ 0 qcw 2 0 7 0 1
+qic 0 QZ QZ QZ 0 qW0
+qic 18 56 11 QZ 1 qAlu4
+qic 28 QZ 56 23 0 qCmp
+for r ulong 4
+qicImm 8 52 add 12 r QZ 65536 qAlu1
+qic 18 53 add 12 r QZ 0xffff0000 qAlu4
+put q36Guard 0 1
+qicImm 8 52 53 QZ 1 qAlu4
+qicImm 8 add 12 r 52 QZ 1 qAlu4
+end
+qW4MacBlock 10 12 13 14 15
+qicImm 9 0 23 0 512 qAlu1
+qicImm 9 2 23 2 512 qAlu1
+qicImm 9 4 23 4 512 qAlu1
+qicImm 9 6 23 6 512 qAlu4
+qLit 58 4096
+qIadd 10 10 58
+qIadd 21 21 23
+qic 28 QZ 21 22 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mLoop get q36Pc 0 qAlu4
+for r ulong 4
+qWarpRedSum add 48 r 52 16
+end
+qic 28 QZ 11 23 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+for r ulong 4
+qLit 52 r
+qIadd 52 18 52
+qicImm 9 54 52 8 4 qAlu4
+qic 12 QZ 54 add 48 r 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+end
+
+note =========================================================================
+note z (25): w4_b32_gemv_4r -- 4-row/warp W4 block-32 dense GEMV (K % 2048 == 0, N % 32 == 0)
+note Args: x[K] (R0:1), W[N,K/8] u32 (R2:3), S[N,K/64] u32 (R4:5), C[N] (R6:7), K (32), N (36).
+note Grid: (ceil(N/32), 1, 1), Block: 256, SMEM: 16384.
+note =========================================================================
+fn qW4B32Gemv4R to void
+qStart 4
+qParam 20 32
+qParam 21 36
+qStageX128 0 20 QZ
+qicImm 8 8 6 QZ 1 qAlu1
+qicImm 8 9 7 QZ 1 qAlu1
+qicImm 8 16 4 QZ 1 qAlu1
+qicImm 8 17 5 QZ 1 qAlu1
+qicImm 8 12 2 QZ 1 qAlu1
+qicImm 8 13 3 QZ 1 qAlu4
+qic 17 52 14 QZ 5 qAlu4
+qic 18 11 14 QZ 31 qAlu4
+qMad 18 15 32 QZ
+qMad 18 52 4 18
+qicImm 8 19 21 QZ 1 qAlu4
+qic 17 24 20 QZ 3 qAlu4
+qic 17 22 20 QZ 10 qAlu4
+qic 17 20 20 QZ 6 qAlu4
+qMad 58 11 4 QZ
+for r ulong 4
+qLit 52 r
+qIadd 52 18 52
+qMadReg 53 52 24 58
+qicImm 9 mul r 2 53 12 4 qAlu4
+end
+qMad 10 11 128 QZ
+qLit 21 0
+qLit 23 1
+qW4Loop4R
+end
+
+note =========================================================================
+note A (26): w4_b32_grouped9_4r -- 4-row/warp 9-expert W4 block-32 MoE GEMV (K % 2048 == 0, N % 32 == 0)
+note Args: x (R0:1), W_pool[257,N,K/8] (R2:3), S_pool[257,N,K/64] (R4:5),
+note       ids[9] (R6:7), C[9,N] (R8:9), K (40), N (44), x_stride (48).
+note Grid: (ceil(N/32), 9, 1), Block: 256, SMEM: 8192.
+note =========================================================================
+fn qW4B32Grouped94R to void
+qStart 5
+qParam 20 40
+qParam 21 44
+qParam 22 48
+qMadReg 25 18 22 QZ
+qicImm 8 23 18 QZ 1 qAlu4
+qStageX128 0 20 25
+qicImm 8 18 23 QZ 1 qAlu4
+qicImm 9 16 18 6 4 qAlu4
+qic 11 23 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qMadReg 52 18 21 QZ
+qicImm 9 8 52 8 4 qAlu4
+qic 17 24 20 QZ 3 qAlu4
+qic 17 25 20 QZ 6 qAlu4
+qic 17 26 20 QZ 10 qAlu4
+qMadReg 54 23 21 QZ
+qMadReg 53 54 25 QZ
+qicImm 9 16 53 4 4 qAlu4
+qicImm 8 12 2 QZ 1 qAlu1
+qicImm 8 13 3 QZ 1 qAlu4
+qic 17 52 14 QZ 5 qAlu4
+qic 18 11 14 QZ 31 qAlu4
+qMad 18 15 32 QZ
+qMad 18 52 4 18
+qicImm 8 19 21 QZ 1 qAlu1
+qicImm 8 20 25 QZ 1 qAlu1
+qicImm 8 22 26 QZ 1 qAlu4
+qMad 58 11 4 QZ
+for r ulong 4
+qLit 52 r
+qIadd 52 18 52
+qIadd 53 54 52
+qMadReg 53 53 24 58
+qicImm 9 mul r 2 53 12 4 qAlu4
+end
+qMad 10 11 128 QZ
+qLit 21 0
+qLit 23 1
+qW4Loop4R
+end
+
+note =========================================================================
+note Mode 124 uses FP32 recurrent state despite its historical function name.
+note Inputs are QKV, Z, decay parameters, log factors and bias, state, normalization weights and Y.
+note Each of 32 CTAs has four groups of 128 columns. Each group visits 32 rows.
+note State is 32 x 128 x 128 FP32. Launch 512 threads with 3200 bytes of shared memory.
+note =========================================================================
+fn qGdnStepPrologue to void
+qStart 7
+qic 18 51 14 QZ 127 qAlu4
+qic 17 52 14 QZ 7 qAlu4
+qLit 60 128
+bStg = qBssy
+qic 28 QZ 14 60 0 qCmp
+skStg = qBraFwd 1
+qic 17 20 15 QZ 1 qAlu4
+qMad 21 20 128 51
+qicImm 9 16 21 0 4 qW1
+qic 11 22 16 QZ 0 qLd
+qLit 61 2048
+qIadd 23 21 61
+qicImm 9 16 23 0 4 qW1
+qic 11 24 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qMad 32 51 4 QZ
+qic 50 QZ 32 22 0 qSt
+qLit 33 512
+qIadd 34 32 33
+qic 50 QZ 34 24 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skStg 1
+qBsync bStg
+qBar
+qMad 27 15 128 51
+qicImm 9 58 27 12 4 qAlu4
+qMad 32 15 16384 51
+qMad 32 52 4096 32
+qicImm 9 56 32 8 4 qAlu4
+qLit 60 4096
+qIadd 28 27 60
+qicImm 9 16 28 0 4 qW1
+qic 11 48 16 QZ 0 qLd
+qicImm 9 16 27 2 4 qW1
+qic 11 49 16 QZ 0 qLd
+qicImm 9 16 51 10 4 qW1
+qic 11 50 16 QZ 0 qLd
+qicImm 9 16 15 4 4 qW1
+qic 11 20 16 QZ 0 qLd
+qLit 60 32
+qIadd 33 15 60
+qicImm 9 16 33 4 4 qW1
+qic 11 21 16 QZ 0 qLd
+qicImm 9 16 15 6 4 qW1
+qic 11 22 16 QZ 0 qLd
+qicImm 9 16 33 6 4 qW1
+qic 11 23 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 30 24 20 23 0 qAlu4
+qNum 30 20.0f32
+qNum 31 1.4426950408889634f32
+qNum 32 0.6931471805599453f32
+qNum 36 1.0f32
+qicImm 8 53 24 QZ 1 qAlu4
+bSp = qBssy
+qic 34 0 24 30 0x03f04000 qCmp
+skSp = qBraFwd 1
+qic 32 29 24 31 0 qAlu4
+qic 47 29 29 QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+qic 30 29 29 36 0 qAlu4
+qic 69 29 29 QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+qic 32 53 29 32 0 qAlu4
+qPatch skSp 1
+qBsync bSp
+qic 32 53 22 53 0 qAlu4
+qic 32 53 53 31 0 qAlu4
+qic 47 53 53 QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+qNum 30 -1.4426950408889634f32
+qSig 54 21 30 36
+end
+
+fn qGdnStepPass1 rows ulong to void
+qMad 55 52 128 QZ
+qNum 44 0.0f32
+for b ulong div rows 8 bound 4
+for j ulong 8
+sReg = add mul b 8 j
+qic 11 sReg 56 QZ mul sReg 512 qLdB2
+end
+qic 58 32 55 QZ add 512 mul b 32 qLd
+qic 58 36 55 QZ add 528 mul b 32 qLd
+qic 0 QZ QZ QZ 0 qcw 6 7 7 5 0
+for j ulong 8
+sReg = add mul b 8 j
+qic 32 sReg sReg 53 0 qAlu3
+end
+for j ulong 8
+sReg = add mul b 8 j
+kReg = add 32 j
+qic4 33 44 sReg kReg 44 qAlu4
+end
+end
+end
+
+fn qGdnStepReduceDot to void
+qLit 60 1024
+qMad 61 52 512 60
+qMad 61 51 4 61
+qic 50 QZ 61 44 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qBar
+note Keep all four LDS addresses live until the shared reads retire.
+qLit 60 1024
+qMad 40 51 4 60
+qLit 61 512
+qIadd 41 40 61
+qIadd 42 41 61
+qIadd 43 42 61
+qic 49 32 40 QZ 0 qLd
+qic 49 33 41 QZ 0 qLd
+qic 49 34 42 QZ 0 qLd
+qic 49 35 43 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 30 32 32 33 0 qAlu4
+qic 30 34 34 35 0 qAlu4
+qic 30 32 32 34 0 qAlu4
+qic 31 45 48 32 0 qAlu4
+qic 32 45 45 54 0 qAlu4
+qBar
+end
+
+fn qGdnStepPass2 rows ulong to void
+qNum 46 0.0f32
+for b ulong div rows 4 bound 8
+qic 58 32 55 QZ add 512 mul b 16 qLd
+qic 58 36 55 QZ mul b 16 qLd
+qic 0 QZ QZ QZ 0 qW0
+for j ulong 4
+sReg = add mul b 4 j
+qic4 33 sReg add 32 j 45 sReg qAlu4
+qic 12 QZ 56 sReg mul sReg 512 qSt
+qic4 33 46 sReg add 36 j 46 qAlu4
+end
+qic 0 QZ QZ QZ 0 qW1
+end
+end
+
+fn qGdnStepRmsOut to void
+qLit 60 1024
+qMad 61 52 512 60
+qMad 61 51 4 61
+qic 50 QZ 61 46 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qBar
+qLit 60 1
+bRms = qBssy
+qic 28 QZ 52 60 0 qCmp
+skRms = qBraFwd 1
+note Keep all four LDS addresses live until the shared reads retire.
+qLit 60 1024
+qMad 40 51 4 60
+qLit 61 512
+qIadd 41 40 61
+qIadd 42 41 61
+qIadd 43 42 61
+qic 49 32 40 QZ 0 qLd
+qic 49 33 41 QZ 0 qLd
+qic 49 34 42 QZ 0 qLd
+qic 49 35 43 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 30 32 32 33 0 qAlu4
+qic 30 34 34 35 0 qAlu4
+qic 30 47 32 34 0 qAlu4
+qic 32 36 47 47 0 qAlu4
+qWarpRedSum 36 37 16
+qic 18 37 51 QZ 31 qAlu4
+qic 17 38 51 QZ 5 qAlu4
+qLit 39 3072
+qLit 40 1
+qic 28 QZ 37 40 0 qCmp
+qMad 38 38 4 39
+put q36Guard 0 2
+qic 50 QZ 38 36 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skRms 1
+qBsync bRms
+qBar
+qLit 60 1
+qic 28 QZ 52 60 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+qLit 39 3072
+qLit 40 3076
+qLit 41 3080
+qLit 42 3084
+qic 49 32 39 QZ 0 qLd
+qic 49 33 40 QZ 0 qLd
+qic 49 34 41 QZ 0 qLd
+qic 49 35 42 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 30 32 32 33 0 qAlu4
+qic 30 34 34 35 0 qAlu4
+qic 30 32 32 34 0 qAlu4
+qNum 33 0.0078125f32
+qNum 34 0.000001f32
+qic4 33 32 32 33 34 qAlu4
+qic 41 33 32 QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+qNum 30 -1.4426950408889634f32
+qNum 31 1.0f32
+qSig 34 49 30 31
+qic 32 34 49 34 0 qAlu4
+qic 32 47 47 33 0 qAlu4
+qic 32 47 47 50 0 qAlu4
+qic 32 47 47 34 0 qAlu4
+qic 12 QZ 58 47 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+
+fn qGdnStepRealBf16 to void
+qGdnStepPrologue
+qGdnStepPass1 32
+qGdnStepReduceDot
+qGdnStepPass2 32
+qGdnStepRmsOut
+end
+
+note =========================================================================
+note C (28): w4_b32_grouped9_dn_4r -- FUSED SwiGLU + zero-loop 4-row/half-warp W4 down_proj (K=512, N=2048!)
+note Args: emid[9,1024] (R0:1: gate[512]|up[512]), W_pool[257,2048,64] (R2:3), S_pool[257,2048,8] (R4:5),
+note       ids[9] (R6:7), C[9,2048] (R8:9).
+note Grid: (32, 9, 1), Block: 256 (16 half-warps x 4 rows = 64 rows/CTA), SMEM: 2048.
+note =========================================================================
+fn qW4B32Grouped9Dn4R to void
+qStart 5
+note Fused SwiGLU staging: load gate[tid], up[tid], gate[tid+256], up[tid+256] -> silu(g)*u -> SMEM[0..2047]!
+qMad 55 18 1024 QZ
+qIadd 53 55 14
+qicImm 9 16 53 0 4 qW1
+qic 11 54 16 QZ 0 qLd
+qLit 52 512
+qIadd 53 53 52
+qicImm 9 16 53 0 4 qW1
+qic 11 56 16 QZ 0 qLd
+qLit 52 256
+qIadd 53 55 14
+qIadd 53 53 52
+qicImm 9 16 53 0 4 qW1
+qic 11 57 16 QZ 0 qLd
+qLit 52 512
+qIadd 53 53 52
+qicImm 9 16 53 0 4 qW1
+qic 11 58 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qNum 59 -1.4426950408889634f32
+qNum 60 1.0f32
+qSig 52 54 59 60
+qic 32 54 54 52 0 qAlu4
+qic 32 54 54 56 0 qAlu4
+qSig 52 57 59 60
+qic 32 57 57 52 0 qAlu4
+qic 32 57 57 58 0 qAlu4
+qMad 53 14 4 QZ
+qLit 52 1024
+qIadd 55 53 52
+qic 50 QZ 53 54 0 qSt
+qic 50 QZ 55 57 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qBar
+note Load expert_id = ids[blockIdx.y] -> R23, offset C -> C + blockIdx.y*2048*4 (R8:9)
+qicImm 9 16 18 6 4 qAlu4
+qic 11 23 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qMad 52 18 2048 QZ
+qicImm 9 8 52 8 4 qAlu4
+note Save S_pool (R4:5) -> R16:17, W_pool (R2:3) -> R12:13
+qicImm 8 16 4 QZ 1 qAlu1
+qicImm 8 17 5 QZ 1 qAlu1
+qicImm 8 12 2 QZ 1 qAlu1
+qicImm 8 13 3 QZ 1 qAlu4
+note hw = tid >> 4 (0..15), lane = tid & 15 (R11), row0 = blockIdx.x*64 + hw*4 (R18)
+qic 17 52 14 QZ 4 qAlu4
+qic 18 11 14 QZ 15 qAlu4
+qMad 18 15 64 QZ
+qMad 18 52 4 18
+note expRowBase = expert_id * 2048 (R19), laneWOff = lane*4 (R58), laneSOff = lane>>1 (R56)
+qMad 19 23 2048 QZ
+qMad 58 11 4 QZ
+qic 17 56 11 QZ 1 qAlu4
+note Compute 4 W pointers -> R0:1, R2:3, R4:5, R6:7 (using W_pool in R12:13)
+for r ulong 4
+qLit 52 r
+qIadd 52 18 52
+qIadd 53 19 52
+qMad 53 53 64 58
+qicImm 9 mul r 2 53 12 4 qAlu4
+end
+note Issue 4x LDG.E.128 weights + 4x LDG.E.32 scales overlapped (zero rbar stall!)
+qic 57 24 0 QZ 0 qcw 2 0 7 0 1
+qic 57 28 2 QZ 0 qcw 2 0 7 0 1
+qic 57 32 4 QZ 0 qcw 2 0 7 0 1
+qic 57 36 6 QZ 0 qcw 2 0 7 0 1
+qIadd 53 19 18
+qMad 53 53 8 56
+qLit 59 8
+qicImm 9 52 53 16 4 qAlu4
+qicImm 9 54 59 52 4 qAlu4
+qicImm 9 56 59 54 4 qAlu4
+qicImm 9 58 59 56 4 qAlu4
+qic 11 12 52 QZ 0 qcw 2 0 7 0 1
+qic 11 13 54 QZ 0 qcw 2 0 7 0 1
+qic 11 14 56 QZ 0 qcw 2 0 7 0 1
+qic 11 15 58 QZ 0 qcw 2 0 7 0 1
+qic 0 QZ QZ QZ 0 qW0
+note Unpack lo16/hi16 BF16 scales based on (lane & 1)
+qic 18 56 11 QZ 1 qAlu4
+qLit 23 1
+qic 28 QZ 56 23 0 qCmp
+for r ulong 4
+qicImm 8 52 add 12 r QZ 65536 qAlu1
+qic 18 53 add 12 r QZ 0xffff0000 qAlu4
+put q36Guard 0 1
+qicImm 8 52 53 QZ 1 qAlu4
+qicImm 8 add 12 r 52 QZ 1 qAlu4
+end
+for r ulong 4
+qNum add 48 r 0.0f32
+end
+qMad 10 11 128 QZ
+qW4MacBlock 10 12 13 14 15
+for r ulong 4
+qWarpRedSum add 48 r 52 8
+end
+qic 28 QZ 11 23 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+for r ulong 4
+qLit 52 r
+qIadd 52 18 52
+qicImm 9 54 52 8 4 qAlu4
+qic 12 QZ 54 add 48 r 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+end
+
+note =========================================================================
+note D (29): moe_combine9_rms_fast -- FUSED 9-expert MoE combine + residual add + next-layer RMSNorm!
+note Args: X[2048] (R0:1), eout[9,2048] (R2:3), wts[9] (R4:5), next_norm[2048] (R6:7), XN[2048] (R8:9), addOne (40).
+note Grid: (1, 1, 1), Block: 256 (8 warps, 8 elems/thread), SMEM: 64.
+note Eliminates 40 inter-layer RMSNorm launches + 40 WFIs + 40 round-trips of X!
+note =========================================================================
+fn qMoeCombine9RmsBody useWtbl bool to void
+qMoeFold useWtbl 9 2048
+qMoeNorm 8 256
+end
+
+fn qMoeFold useWtbl bool experts ulong hidden ulong to void
+qStart 5
+qParam 20 40
+if useWtbl
+qParam 21 44
+qMad 22 21 2 QZ
+qicImm 9 16 22 6 4 qW1
+qic 11 24 16 QZ 0 qLd
+qLit 23 1
+qIadd 22 22 23
+qicImm 9 16 22 6 4 qW1
+qic 11 25 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qicImm 8 6 24 QZ 1 qAlu1
+qicImm 8 7 25 QZ 1 qAlu4
+end
+for e ulong experts bound 9
+qLit 52 e
+qicImm 9 16 52 4 4 qW1
+qic 11 add 30 e 16 QZ 0 qLd
+end
+qic 0 QZ QZ QZ 0 qW0
+qNum 48 0.0f32
+for k ulong 8
+qLit 24 mul k 256
+qIadd 24 24 14
+qicImm 9 16 24 0 4 qW1
+qic 11 add 40 k 16 QZ 0 qLd
+for e ulong experts bound 9
+qLit 25 mul e hidden
+qIadd 25 25 24
+qicImm 9 16 25 2 4 qW1
+qic 11 add 50 e 16 QZ 0 qLd
+end
+qic 0 QZ QZ QZ 0 qW0
+for e ulong experts bound 9
+qic4 33 add 40 k add 50 e add 30 e add 40 k qAlu4
+end
+qicImm 9 16 24 0 4 qAlu4
+qic 12 QZ 16 add 40 k 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qic4 33 48 add 40 k add 40 k 48 qAlu4
+end
+end
+
+fn qMoeNorm count ulong lanes ulong to void
+qWarpRedSum 48 52 16
+qic 18 52 14 QZ 31 qAlu4
+qic 17 53 14 QZ 5 qAlu4
+qLit 57 1
+bS = qBssy
+qic 28 QZ 52 57 0 qCmp
+skS = qBraFwd 1
+qMad 53 53 4 QZ
+qic 50 QZ 53 48 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skS 1
+qBsync bS
+qBar
+qNum 48 0.0f32
+for w ulong 8
+qLit 53 mul w 4
+qic 49 52 53 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 30 48 48 52 0 qAlu4
+end
+qNum 49 0.00048828125f32
+qNum 50 0.000001f32
+qic4 33 48 48 49 50 qAlu4
+qic 41 49 48 QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+qNum 50 1.0f32
+qLit 57 1
+for k ulong count bound 8
+qLit 24 mul k lanes
+qIadd 24 24 14
+qicImm 9 16 24 6 4 qW1
+qic 11 52 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 28 QZ 20 57 0 qCmp
+put q36Guard 0 1
+qic 30 52 52 50 0 qAlu4
+qic 32 53 add 40 k 49 0 qAlu4
+qic 32 53 53 52 0 qAlu4
+qicImm 9 16 24 8 4 qAlu4
+qic 12 QZ 16 53 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+end
+
+fn qMoeCombine9RmsFast to void
+qMoeCombine9RmsBody false
+end
+
+fn qMoeCombine9RmsWtbl to void
+qMoeCombine9RmsBody true
+end
+
+note =========================================================================
+note G (32): wtbl_patch -- GPU-side 64-bit indirect pointer patcher (zero CPU hops!)
+note Args: wtbl[64] u64 (R0:1), src_ptrs[N] u64 (R2:3), sel_ptr[1] u32 (R4:5), dst_slot (24).
+note Grid: (1, 1, 1), Block: 32, SMEM: 0.
+note =========================================================================
+fn qWtblPatch to void
+qStart 3
+qParam 20 24
+qLit 57 1
+qic 28 QZ 14 57 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+qLit 21 0
+qicImm 9 16 21 4 4 qW1
+qic 11 22 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qMad 23 22 2 QZ
+qicImm 9 16 23 2 4 qW1
+qic 11 24 16 QZ 0 qLd
+qIadd 23 23 57
+qicImm 9 16 23 2 4 qW1
+qic 11 25 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qMad 26 20 2 QZ
+qicImm 9 16 26 0 4 qAlu4
+qic 12 QZ 16 24 0 qSt
+qIadd 26 26 57
+qicImm 9 16 26 0 4 qW1
+qic 12 QZ 16 25 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+
+note =========================================================================
+note H (33): fastw_fold -- Mutable fast-weight rank-8 forward fold: k = A@x / sqrt(2048), x += B@k
+note Args: x[2048] (R0:1), A[8,2048] (R2:3), B[2048,8] (R4:5), diag[16] (R6:7).
+note Grid: (1, 1, 1), Block: 256, SMEM: 64.
+note =========================================================================
+fn qFastWFold to void
+qStart 4
+for k ulong 8
+qLit 24 mul k 256
+qIadd 24 24 14
+qicImm 9 16 24 0 4 qW1
+qic 11 add 40 k 16 QZ 0 qLd
+end
+qic 0 QZ QZ QZ 0 qW0
+qic 18 52 14 QZ 31 qAlu4
+qic 17 53 14 QZ 5 qAlu4
+qLit 57 1
+qNum 58 0.0220970869f32
+for r ulong 8
+qNum 48 0.0f32
+for k ulong 8
+qLit 24 add mul r 2048 mul k 256
+qIadd 24 24 14
+qicImm 9 16 24 2 4 qW1
+qic 11 49 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic4 33 48 49 add 40 k 48 qAlu4
+end
+qWarpRedSum 48 54 16
+bFw = qBssy
+qic 28 QZ 52 57 0 qCmp
+skFw = qBraFwd 1
+qMad 55 53 4 QZ
+qic 50 QZ 55 48 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skFw 1
+qBsync bFw
+qBar
+qNum 48 0.0f32
+for w ulong 8
+qLit 55 mul w 4
+qic 49 54 55 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 30 48 48 54 0 qAlu4
+end
+qic 32 add 30 r 48 58 0 qAlu4
+bStK = qBssy
+qic 28 QZ 14 57 0 qCmp
+skStK = qBraFwd 1
+qLit 24 add 2 r
+qicImm 9 16 24 6 4 qAlu4
+qic 12 QZ 16 add 30 r 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skStK 1
+qBsync bStK
+qBar
+end
+for k ulong 8
+qLit 24 mul k 256
+qIadd 24 24 14
+qMad 25 24 8 QZ
+qNum 48 0.0f32
+for r ulong 8
+qLit 26 r
+qIadd 26 25 26
+qicImm 9 16 26 4 4 qW1
+qic 11 49 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic4 33 48 49 add 30 r 48 qAlu4
+end
+qic 30 48 add 40 k 48 0 qAlu4
+qicImm 9 16 24 0 4 qAlu4
+qic 12 QZ 16 48 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+end
+
+note =========================================================================
+note I (34): fastw_update_alarm -- Bounded delta-rule B_{t+1} = (1-lam)*B + eta*(v - B@k)*k^T
+note   + exact Frobenius norm^2 (diag[0]) & NaN alarm flag (diag[1]) with NO hard clamps!
+note Args: v[2048] (R0:1), B[2048,8] (R2:3), diag[16] (R4:5).
+note Grid: (1, 1, 1), Block: 256, SMEM: 64.
+note =========================================================================
+fn qFastWUpdateAlarm to void
+qStart 3
+for r ulong 8
+qLit 24 add 2 r
+qicImm 9 16 24 4 4 qW1
+qic 11 add 30 r 16 QZ 0 qLd
+end
+qLit 24 10
+qicImm 9 16 24 4 4 qW1
+qic 11 28 16 QZ 0 qLd
+qLit 24 11
+qicImm 9 16 24 4 4 qW1
+qic 11 29 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qNum 48 0.0f32
+qNum 49 0.0f32
+qNum 58 1.0f32
+for j ulong 8
+qLit 24 mul j 256
+qIadd 24 24 14
+qicImm 9 16 24 0 4 qW1
+qic 11 20 16 QZ 0 qLd
+qMad 25 24 8 QZ
+for r ulong 8
+qLit 26 r
+qIadd 26 25 26
+qicImm 9 16 26 2 4 qW1
+qic 11 add 50 r 16 QZ 0 qLd
+end
+qic 0 QZ QZ QZ 0 qW0
+qNum 21 0.0f32
+for r ulong 8
+qic4 33 21 add 50 r add 30 r 21 qAlu4
+end
+qic 31 22 20 21 0 qAlu4
+qic 32 22 22 29 0 qAlu4
+for r ulong 8
+qic 32 23 add 50 r 28 0 qAlu4
+qic4 33 23 22 add 30 r 23 qAlu4
+qLit 26 r
+qIadd 26 25 26
+qicImm 9 16 26 2 4 qAlu4
+qic 12 QZ 16 23 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qic4 33 48 23 23 48 qAlu4
+qic 18 26 23 QZ 0x7fffffff qAlu4
+qLit 27 0x7f800001
+qic 28 QZ 26 27 0 qCmp
+put q36Guard 0 1
+qic 30 49 49 58 0 qAlu4
+end
+end
+qWarpRedSum 48 54 16
+qWarpRedSum 49 54 16
+qic 18 52 14 QZ 31 qAlu4
+qic 17 53 14 QZ 5 qAlu4
+qLit 57 1
+bN = qBssy
+qic 28 QZ 52 57 0 qCmp
+skN = qBraFwd 1
+qMad 55 53 4 QZ
+qic 50 QZ 55 48 0 qSt
+qLit 56 32
+qic 14 55 55 56 0 qW1
+qic 50 QZ 55 49 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skN 1
+qBsync bN
+qBar
+bW0 = qBssy
+qic 28 QZ 14 57 0 qCmp
+skW0 = qBraFwd 1
+qNum 48 0.0f32
+qNum 49 0.0f32
+for w ulong 8
+qLit 55 mul w 4
+qic 49 54 55 QZ 0 qLd
+qLit 56 add 32 mul w 4
+qic 49 55 56 QZ 0 qLdW1
+qic 0 QZ QZ QZ 0 qW0
+qic 30 48 48 54 0 qAlu4
+qic 30 49 49 55 0 qAlu4
+end
+qLit 24 0
+qicImm 9 16 24 4 4 qAlu4
+qic 12 QZ 16 48 0 qSt
+qLit 24 1
+qicImm 9 16 24 4 4 qW1
+qic 12 QZ 16 49 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skW0 1
+qBsync bW0
+end
+
+note =========================================================================
+note J (35): fa_prep_kv_int8 -- Per-head k_norm + partial RoPE + symmetric INT8 128K KV append
+note   Slab layout (130 MiB/layer vs 512 MiB FP32 = 3.94x lighter!):
+note     K_i8 (+0, 64 MiB), V_i8 (+67108864, 64 MiB), K_sc (+134217728, 1 MiB), V_sc (+135266304, 1 MiB)
+note Args: K_in[2,256] (R0:1), V_in[2,256] (R2:3), k_norm[256] (R4:5),
+note       rope[131072,64] (R6:7), kv_slab (R8:9), pos_ptr[1] (R10:11).
+note Grid: (2, 1, 1), Block: 256, SMEM: 1088.
+note =========================================================================
+fn qFaQuantPack4 valReg ulong isV ulong to void
+note Compute per-head max_abs across 256 threads -> R48
+qic 18 48 valReg QZ 0x7fffffff qAlu4
+qWarpBflyMax 48 52
+qic 18 52 14 QZ 31 qAlu4
+qic 17 53 14 QZ 5 qAlu4
+qLit 55 1024
+qLit 57 1
+bMx = qBssy
+qic 28 QZ 52 57 0 qCmp
+skMx = qBraFwd 1
+qMad 53 53 4 55
+qic 50 QZ 53 48 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skMx 1
+qBsync bMx
+qBar
+qNum 48 0.000001f32
+for w ulong 8
+qLit 56 add 1024 mul w 4
+qic 49 49 56 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 37 48 48 49 0 qAlu4
+end
+note scale = max_abs / 127.0 -> R49, inv = 127.0 / max_abs -> R50
+qNum 50 127.0f32
+qic 40 49 48 QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+qic 32 50 50 49 0 qAlu4
+qNum 51 0.00787401575f32
+qic 32 49 48 51 0 qAlu4
+note q = clamp(val * inv + 128.5, 1.0, 255.0) -> u32 in R51
+qNum 52 128.5f32
+qic4 33 51 valReg 50 52 qAlu4
+qNum 52 1.0f32
+qNum 53 255.0f32
+qic 37 51 51 52 0 qAlu4
+qic 36 51 51 53 0 qAlu4
+qic 39 51 51 QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+qic 18 51 51 QZ 255 qAlu4
+note Pack 4 consecutive lanes into 1 u32 in lane (d & 3) == 0 via SHFL.BFLY
+qic 60 52 51 QZ 1 qShfl
+qic 0 QZ QZ QZ 0 qW0
+qMad 51 52 256 51
+qic 60 52 51 QZ 2 qShfl
+qic 0 QZ QZ QZ 0 qW0
+qMad 51 52 65536 51
+note Store packed u32 by (d & 3) == 0 at base + (pos*128 + kh*64 + (d>>2))*4
+qic 18 53 14 QZ 3 qAlu4
+bSt4 = qBssy
+qic 28 QZ 53 57 0 qCmp
+skSt4 = qBraFwd 1
+qic 17 54 14 QZ 2 qAlu4
+qMad 55 20 128 QZ
+qMad 55 15 64 55
+qIadd 55 55 54
+if eq isV 1
+qLit 56 16777216
+qIadd 55 55 56
+end
+qicImm 9 16 55 8 4 qAlu4
+qic 12 QZ 16 51 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skSt4 1
+qBsync bSt4
+note Store scale by d == 0 at base + (scOff + pos*2 + kh)*4
+bStS = qBssy
+qic 28 QZ 14 57 0 qCmp
+skStS = qBraFwd 1
+qMad 55 20 2 15
+if eq isV 1
+qLit 56 33816576
+else
+qLit 56 33554432
+end
+qIadd 55 55 56
+qicImm 9 16 55 8 4 qAlu4
+qic 12 QZ 16 49 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skStS 1
+qBsync bStS
+end
+
+fn qFaPrepKvInt8 to void
+qStart 6
+qLit 52 0
+qicImm 9 16 52 10 4 qW1
+qic 11 20 16 QZ 0 qLd
+qMad 24 15 256 14
+qicImm 9 16 24 0 4 qW1
+qic 11 21 16 QZ 0 qLd
+qicImm 9 16 24 2 4 qW1
+qic 11 22 16 QZ 0 qLd
+qicImm 9 16 14 4 4 qW1
+qic 11 23 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 32 48 21 21 0 qAlu4
+qWarpRedSum 48 52 16
+qic 18 52 14 QZ 31 qAlu4
+qic 17 53 14 QZ 5 qAlu4
+qLit 55 1024
+qLit 57 1
+bKw = qBssy
+qic 28 QZ 52 57 0 qCmp
+skKw = qBraFwd 1
+qMad 53 53 4 55
+qic 50 QZ 53 48 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skKw 1
+qBsync bKw
+qBar
+qNum 48 0.0f32
+for w ulong 8
+qLit 56 add 1024 mul w 4
+qic 49 49 56 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 30 48 48 49 0 qAlu4
+end
+qNum 49 0.00390625f32
+qNum 50 0.000001f32
+qic4 33 48 48 49 50 qAlu4
+qic 41 49 48 QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+qNum 50 1.0f32
+qic 30 23 23 50 0 qAlu4
+qic 32 21 21 49 0 qAlu4
+qic 32 21 21 23 0 qAlu4
+qMad 53 14 4 QZ
+qic 50 QZ 53 21 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qBar
+qLit 57 64
+bRp = qBssy
+qic 28 QZ 14 57 0 qCmp
+skRp = qBraFwd 1
+qic 18 25 14 QZ 31 qAlu4
+qMad 26 20 64 25
+qicImm 9 16 26 6 4 qW1
+qic 11 27 16 QZ 0 qLd
+qLit 52 32
+qIadd 28 26 52
+qicImm 9 16 28 6 4 qW1
+qic 11 29 16 QZ 0 qLd
+qMad 53 25 4 QZ
+qic 49 30 53 QZ 0 qLd
+qIadd 54 25 52
+qMad 54 54 4 QZ
+qic 49 31 54 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 32 32 30 27 0 qAlu4
+qic 32 33 31 29 0 qAlu4
+qic 31 32 32 33 0 qAlu4
+qic 32 34 31 27 0 qAlu4
+qic4 33 34 30 29 34 qAlu4
+qic 28 QZ 14 52 0 qCmp
+qicImm 8 21 32 QZ 1 qAlu4
+put q36Guard 0 1
+qicImm 8 21 34 QZ 1 qAlu4
+qPatch skRp 1
+qBsync bRp
+qFaQuantPack4 21 0
+qBar
+qFaQuantPack4 22 1
+end
+
+note =========================================================================
+note K (36): fa_attend_split_int8 -- Split-K INT8 dequantized GQA attention (4x lighter KV!)
+note Args: Q_rot[16,256] (R0:1), kv_slab (R2:3), O_part[16,8,256] (R4:5),
+note       ml_part[16,8,2] (R6:7), pos_ptr[1] (R8:9).
+note Grid: (16, 8, 1), Block: 32, SMEM: 0.
+note =========================================================================
+fn qUnpack4U8ToF32 srcReg ulong dst0 ulong neg128Reg ulong to void
+qic 18 dst0 srcReg QZ 255 qAlu1
+qic 17 add dst0 1 srcReg QZ 8 qAlu1
+qic 17 add dst0 2 srcReg QZ 16 qAlu1
+qic 17 add dst0 3 srcReg QZ 24 qAlu4
+qic 18 add dst0 1 add dst0 1 QZ 255 qAlu1
+qic 18 add dst0 2 add dst0 2 QZ 255 qAlu1
+qic 18 add dst0 3 add dst0 3 QZ 255 qAlu4
+qic 38 dst0 dst0 QZ 0 qAlu1
+qic 38 add dst0 1 add dst0 1 QZ 0 qAlu1
+qic 38 add dst0 2 add dst0 2 QZ 0 qAlu1
+qic 38 add dst0 3 add dst0 3 QZ 0 qAlu4
+qic 30 dst0 dst0 neg128Reg 0 qAlu1
+qic 30 add dst0 1 add dst0 1 neg128Reg 0 qAlu1
+qic 30 add dst0 2 add dst0 2 neg128Reg 0 qAlu1
+qic 30 add dst0 3 add dst0 3 neg128Reg 0 qAlu4
+end
+
+fn qFaAttendSplitInt8 to void
+qStart 5
+qic 17 12 15 QZ 3 qAlu4
+qLit 52 0
+qicImm 9 16 52 8 4 qW1
+qic 11 13 16 QZ 0 qLd
+qMad 52 15 256 QZ
+qMad 52 14 8 52
+qicImm 9 16 52 0 4 qW1
+qic 57 20 16 QZ 0 qLd
+qic 57 24 16 QZ 16 qLd
+qic 0 QZ QZ QZ 0 qW0
+note Preserve kv_slab (R2:3 -> R10:11) and O_part (R4:5 -> R8:9) before loop uses R0..R5
+qicImm 8 10 2 QZ 1 qAlu1
+qicImm 8 11 3 QZ 1 qAlu1
+qicImm 8 8 4 QZ 1 qAlu1
+qicImm 8 9 5 QZ 1 qAlu4
+qLit 52 1
+qIadd 13 13 52
+for j ulong 8
+qNum add 28 j 0.0f32
+end
+qNum 36 -1000000000.0f32
+qNum 37 0.0f32
+qNum 38 1.4426950408889634f32
+qNum 39 -128.0f32
+qicImm 8 0 18 QZ 1 qAlu4
+qLit 1 8
+bSkip = qBssy
+qic 28 QZ 0 13 0 qCmp
+skSkip = qBraFwd 1
+mTok = get q36Pc 0
+note Load K_i8 (2 u32 -> R40:41), V_i8 (2 u32 -> R42:43), K_sc (R44), V_sc (R45) via R10:11
+qMad 54 0 128 QZ
+qMad 54 12 64 54
+qMad 54 14 2 54
+qicImm 9 16 54 10 4 qW1
+qic 56 40 16 QZ 0 qLd
+qLit 55 16777216
+qIadd 54 54 55
+qicImm 9 16 54 10 4 qW1
+qic 56 42 16 QZ 0 qLd
+qMad 54 0 2 12
+qLit 55 33554432
+qIadd 54 54 55
+qicImm 9 16 54 10 4 qW1
+qic 11 44 16 QZ 0 qLd
+qLit 55 262144
+qIadd 54 54 55
+qicImm 9 16 54 10 4 qW1
+qic 11 45 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+note Unpack K_i8 (R40 -> R48..51, R41 -> R52..55) and dot with Q[0..7] (R20..27)
+qUnpack4U8ToF32 40 48 39
+qUnpack4U8ToF32 41 52 39
+qic 32 2 20 48 0 qAlu4
+for j ulong 7
+qic4 33 2 add 21 j add 49 j 2 qAlu4
+end
+qWarpBflySum 2 3
+qic 32 2 2 44 0 qAlu4
+qic 37 3 36 2 0 qAlu4
+qic 31 4 36 3 0 qAlu4
+qExp 4 4 38
+qic 31 5 2 3 0 qAlu4
+qExp 5 5 38
+qic 32 37 37 4 0 qAlu4
+qic 30 37 37 5 0 qAlu4
+qicImm 8 36 3 QZ 1 qAlu4
+for j ulong 7
+qic 32 add 28 j add 28 j 4 0 qAlu1
+end
+qic 32 35 35 4 0 qAlu4
+qic 32 5 5 45 0 qAlu4
+qUnpack4U8ToF32 42 48 39
+qUnpack4U8ToF32 43 52 39
+for j ulong 7
+qic4 33 add 28 j 5 add 48 j add 28 j qAlu1
+end
+qic4 33 35 5 55 35 qAlu4
+qIadd 0 0 1
+qic 28 QZ 0 13 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mTok get q36Pc 0 qAlu4
+qPatch skSkip 1
+qBsync bSkip
+qMad 52 15 8 18
+qMad 53 52 256 QZ
+qMad 53 14 8 53
+for j ulong 8
+qLit 54 j
+qIadd 54 53 54
+qicImm 9 16 54 8 4 qAlu4
+qic 12 QZ 16 add 28 j 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+qLit 57 1
+qic 28 QZ 14 57 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+qMad 53 52 2 QZ
+qicImm 9 16 53 6 4 qAlu4
+qic 12 QZ 16 36 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qIadd 53 53 57
+qicImm 9 16 53 6 4 qAlu4
+qic 12 QZ 16 37 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+
+note =========================================================================
+note E (30): bf16_gemv_1r -- High-occupancy 1-row/warp BF16 GEMV (8 rows/CTA, K=2048 -> 33 CTAs for router!)
+note Args: W_bf16[N,2048] (R0:1), x[2048] (R2:3), C[N] (R4:5), N (24).
+note Grid: (ceil(N/8), 1, 1), Block: 256 (8 warps x 1 row = 8 rows/CTA), SMEM: 8192.
+note =========================================================================
+fn qBf16Gemv1R to void
+qOneStage 2048
+qOneDot 8 2048
+qOneReduce 16
+end
+
+fn qOneStage hidden ulong to void
+qStart 3
+qParam 7 24
+qLit 20 hidden
+qStageX128 2 20 QZ
+end
+
+fn qOneDot rows ulong hidden ulong to void
+qic 17 10 14 QZ 5 qAlu4
+qic 18 11 14 QZ 31 qAlu4
+qMad 8 15 rows 10
+qic 28 QZ 8 7 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+qMad 9 8 div hidden 2 QZ
+qMad 9 11 4 9
+qicImm 9 16 9 0 4 qAlu4
+qMad 12 11 32 QZ
+qNum 48 0.0f32
+qLit 13 0
+qLit 20 div hidden 256
+qLit 21 1
+mLp = get q36Pc 0
+qic 57 24 16 QZ 0 qLdW1
+qic 58 40 12 QZ 0 qLd
+qic 58 44 12 QZ 16 qLd
+qic 0 QZ QZ QZ 0 qW0
+for j ulong 4
+qicImm 8 52 add 24 j QZ 65536 qAlu4
+qic 18 53 add 24 j QZ 0xffff0000 qAlu4
+qic4 33 48 52 add 40 mul j 2 48 qAlu4
+qic4 33 48 53 add 41 mul j 2 48 qAlu4
+end
+qicImm 9 16 21 16 512 qAlu4
+qLit 58 1024
+qIadd 12 12 58
+qIadd 13 13 21
+qic 28 QZ 13 20 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mLp get q36Pc 0 qAlu4
+end
+
+fn qOneReduce half ulong to void
+qWarpRedSum 48 52 half
+qic 28 QZ 11 21 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+qicImm 9 16 8 4 4 qAlu4
+qic 12 QZ 16 48 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+
+note =========================================================================
+note F (31): gdn_step_real_bf16_packed -- Packed BF16 GDN state (62.9 MB/tok saved!) + Fused decay/beta + Gated RMSNorm
+note Args: qkv[8192] (R0:1), z[4096] (R2:3), ab[64] (R4:5), alog_dt[64] (R6:7),
+note       S_bf16[32,64,128] u32 (R8:9), lin_norm[128] (R10:11), y[4096] (R12:13).
+note Grid: (32, 1, 1), Block: 128, SMEM: 1088.
+note =========================================================================
+fn qGdnStepRealBf16Packed to void
+qStart 7
+qic 17 20 15 QZ 1 qAlu4
+qMad 21 20 128 14
+qicImm 9 16 21 0 4 qW1
+qic 11 22 16 QZ 0 qLd
+qLit 52 2048
+qIadd 23 21 52
+qicImm 9 16 23 0 4 qW1
+qic 11 24 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qMad 53 14 4 QZ
+qic 50 QZ 53 22 0 qSt
+qLit 54 512
+qIadd 55 53 54
+qic 50 QZ 55 24 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qBar
+qMad 27 15 128 14
+qLit 52 4096
+qIadd 28 27 52
+qicImm 9 16 28 0 4 qW1
+qic 11 25 16 QZ 0 qLd
+qicImm 9 16 27 2 4 qW1
+qic 11 26 16 QZ 0 qLd
+qicImm 9 16 14 10 4 qW1
+qic 11 33 16 QZ 0 qLd
+qicImm 9 16 15 4 4 qW1
+qic 11 20 16 QZ 0 qLd
+qLit 52 32
+qIadd 53 15 52
+qicImm 9 16 53 4 4 qW1
+qic 11 21 16 QZ 0 qLd
+qicImm 9 16 15 6 4 qW1
+qic 11 22 16 QZ 0 qLd
+qicImm 9 16 53 6 4 qW1
+qic 11 23 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 30 24 20 23 0 qAlu4
+qNum 30 20.0f32
+qNum 31 1.4426950408889634f32
+qNum 32 0.6931471805599453f32
+qNum 36 1.0f32
+qicImm 8 28 24 QZ 1 qAlu4
+bSp = qBssy
+qic 34 0 24 30 0x03f04000 qCmp
+skSp = qBraFwd 1
+qic 32 29 24 31 0 qAlu4
+qic 47 29 29 QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+qic 30 29 29 36 0 qAlu4
+qic 69 29 29 QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+qic 32 28 29 32 0 qAlu4
+qPatch skSp 1
+qBsync bSp
+qic 32 28 22 28 0 qAlu4
+qic 32 28 28 31 0 qAlu4
+qic 47 28 28 QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+qNum 30 -1.4426950408889634f32
+qSig 29 21 30 36
+note Coalesced packed BF16 state base + 30 KiB SMEM cache (r<60 cached on-chip, <= 32 KiB carveout!)
+qMad 32 15 8192 14
+qicImm 9 34 32 8 4 qAlu4
+qLit 58 1024
+qMad 58 14 4 58
+qNum 36 0.0f32
+qLit 37 0
+qLit 38 64
+qLit 39 1
+mP1 = get q36Pc 0
+qicImm 9 16 37 34 512 qW1
+qic 11 40 16 QZ 0 qLd
+qMad 53 37 8 54
+qLit 59 4
+qIadd 57 53 59
+qic 49 42 53 QZ 0 qLd
+qic 49 43 57 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qLit 61 60
+qic 28 QZ 37 61 0 qCmp
+qMad 61 37 512 58
+put q36Guard 0 2
+qic 50 QZ 61 40 0 qSt
+qicImm 8 44 40 QZ 65536 qAlu1
+qic 18 45 40 QZ 0xffff0000 qAlu4
+qic 32 44 44 28 0 qAlu1
+qic 32 45 45 28 0 qAlu4
+qic4 33 36 44 42 36 qAlu4
+qic4 33 36 45 43 36 qAlu4
+qic 0 QZ QZ QZ 0 qW1
+qIadd 37 37 39
+qic 28 QZ 37 38 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mP1 get q36Pc 0 qAlu4
+qic 31 46 25 36 0 qAlu4
+qic 32 46 46 29 0 qAlu4
+qNum 47 0.0f32
+qLit 37 0
+mP2 = get q36Pc 0
+qicImm 9 16 37 34 512 qW1
+qLit 61 60
+qic 28 QZ 37 61 0 qCmp
+qMad 61 37 512 58
+put q36Guard 0 2
+qic 49 40 61 QZ 0 qLd
+put q36Guard 0 1
+qic 11 40 16 QZ 0 qLd
+qMad 53 37 8 54
+qLit 59 4
+qIadd 57 53 59
+qic 49 42 53 QZ 0 qLd
+qic 49 43 57 QZ 0 qLd
+qMad 56 37 8 QZ
+qIadd 60 56 59
+qic 49 52 56 QZ 0 qLd
+qic 49 55 60 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qicImm 8 44 40 QZ 65536 qAlu1
+qic 18 45 40 QZ 0xffff0000 qAlu4
+qic 32 44 44 28 0 qAlu1
+qic 32 45 45 28 0 qAlu4
+qic4 33 44 42 46 44 qAlu1
+qic4 33 45 43 46 45 qAlu4
+qic4 33 47 44 52 47 qAlu4
+qic4 33 47 45 55 47 qAlu4
+note Round-to-nearest-even pack (R45 high, R44 low) via F2FP.BF16.F32.PACK_AB
+qic 61 40 45 44 0 qAlu4
+qic 12 QZ 16 40 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qIadd 37 37 39
+qic 28 QZ 37 38 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mP2 get q36Pc 0 qAlu4
+qic 32 48 47 47 0 qAlu4
+qWarpRedSum 48 52 16
+qic 18 52 14 QZ 31 qAlu4
+qic 17 53 14 QZ 5 qAlu4
+qLit 55 1024
+qLit 57 1
+bS = qBssy
+qic 28 QZ 52 57 0 qCmp
+skS = qBraFwd 1
+qMad 53 53 4 55
+qic 50 QZ 53 48 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skS 1
+qBsync bS
+qBar
+qLit 56 1028
+qLit 57 1032
+qLit 58 1036
+qic 49 48 55 QZ 0 qLd
+qic 49 49 56 QZ 0 qLd
+qic 49 50 57 QZ 0 qLd
+qic 49 51 58 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 30 48 48 49 0 qAlu4
+qic 30 50 50 51 0 qAlu4
+qic 30 48 48 50 0 qAlu4
+qNum 49 0.0078125f32
+qNum 50 0.000001f32
+qic4 33 48 48 49 50 qAlu4
+qic 41 49 48 QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+qNum 30 -1.4426950408889634f32
+qNum 31 1.0f32
+qSig 50 26 30 31
+qic 32 50 26 50 0 qAlu4
+qic 32 47 47 49 0 qAlu4
+qic 32 47 47 33 0 qAlu4
+qic 32 47 47 50 0 qAlu4
+qicImm 9 16 27 12 4 qAlu4
+qic 12 QZ 16 47 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+
+note =========================================================================
+note K (36): qW4B32GemmM4 -- Register-Tiled 1-row/warp x 4-token W4-B32 GEMM (K % 2048 == 0, N % 8 == 0, B % 4 == 0)
+note Zero 16-row HMMA padding waste; reads W & S ONCE per 4-token group; 100% SM saturation (gx = N/8, gy = B/4)!
+note Args: X_bf16 (R0:1), W_w4 (R2:3), S_bf16 (R4:5), Y_f32 (R6:7),
+note       K (32), N (36), xStrideU32 (40), xOffU32 (44), yStrideF32 (48), yOffF32 (52).
+note Grid: (N/8, B/4, 1), Block: 256 (8 warps), SMEM: 16384 B (4 x 2048 BF16 streaming chunks).
+note =========================================================================
+fn qW4M4UnpackWave wr ulong baseR ulong baseNib ulong to void
+for j ulong 4
+nib = add baseNib j
+dst = add baseR j
+if eq nib 0
+qic 18 dst wr QZ 15 qAlu1
+else
+qic 17 dst wr QZ mul nib 4 qAlu1
+end
+end
+qic 0 QZ QZ QZ 0 qAlu3
+for j ulong 4
+nib = add baseNib j
+dst = add baseR j
+if ne nib 0
+qic 18 dst dst QZ 15 qAlu1
+end
+end
+qic 0 QZ QZ QZ 0 qAlu3
+for j ulong 4
+dst = add baseR j
+qic 38 dst dst QZ 0 qMufu
+end
+qic 0 QZ QZ QZ 0 qW0
+for j ulong 4
+dst = add baseR j
+qic 30 dst dst 55 0 qAlu1
+end
+qic 0 QZ QZ QZ 0 qAlu3
+for j ulong 4
+dst = add baseR j
+qic 32 dst dst 12 0 qAlu1
+end
+qic 0 QZ QZ QZ 0 qAlu3
+end
+
+fn qW4M4AccumWord w ulong to void
+wr = add 24 w
+qW4M4UnpackWave wr 28 0
+qW4M4UnpackWave wr 32 4
+wOff = mul w 16
+for t ulong 4
+qLit 52 add mul t 4096 wOff
+qIadd 52 4 52
+qic 58 36 52 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+for j ulong 4
+qicImm 8 add 40 mul j 2 add 36 j QZ 65536 qAlu1
+qic 18 add 41 mul j 2 add 36 j QZ 0xffff0000 qAlu1
+end
+qic 0 QZ QZ QZ 0 qAlu3
+accR = add 48 t
+for k ulong 8
+qic4 33 accR add 28 k add 40 k accR qAlu4
+end
+end
+end
+
+fn qW4B32GemmM4 to void
+qStart 4
+qParam 19 32
+qParam 22 40
+qParam 23 44
+qParam 60 48
+qParam 61 52
+note Apply token-group base offset from blockIdx.y (R18 * 4) to xOffU32 (R23) and yOffF32 (R61)
+qMad 52 18 4 QZ
+qMadReg 23 52 22 23
+qMadReg 61 52 60 61
+note Relocate pointers: Y_f32 (R6:7 -> R8:9), X_bf16 (R0:1 -> R6:7), W_w4 (R2:3 -> R0:1), S_bf16 (R4:5 -> R16:17)
+qicImm 8 8 6 QZ 1 qAlu1
+qicImm 8 9 7 QZ 1 qAlu1
+qicImm 8 6 0 QZ 1 qAlu1
+qicImm 8 7 1 QZ 1 qAlu1
+qicImm 8 0 2 QZ 1 qAlu1
+qicImm 8 1 3 QZ 1 qAlu1
+qicImm 8 16 4 QZ 1 qAlu1
+qicImm 8 17 5 QZ 1 qAlu4
+note warp = tid >> 5 (R52), lane = tid & 31 (R10), row = blockIdx.x * 8 + warp (R18)
+qic 17 52 14 QZ 5 qAlu1
+qic 18 10 14 QZ 31 qAlu4
+qMad 18 15 8 52
+note rowWBase = W_w4 + (row * (K >> 3) + lane * 4) * 4 -> R0:1
+qic 17 53 19 QZ 3 qAlu4
+qMad 54 10 4 QZ
+qMadReg 52 18 53 54
+qicImm 9 0 52 0 4 qAlu4
+note rowSBase = S_bf16 + (row * (K >> 6) + (lane >> 1)) * 4 -> R16:17
+qic 17 53 19 QZ 6 qAlu1
+qic 17 54 10 QZ 1 qAlu4
+qMadReg 52 18 53 54
+qicImm 9 16 52 16 4 qAlu4
+qic 18 11 10 QZ 1 qAlu4
+qLit 13 1
+note nChunks = K >> 11 (R2), chunkIdx = 0 (R3), zero accumulators R48..R51
+qic 17 2 19 QZ 11 qAlu4
+qLit 3 0
+for t ulong 4
+qNum add 48 t 0.0f32
+end
+note Stream K in 2048-element chunks (1 chunk for K=2048, 2 chunks for K=4096) through 16 KiB SMEM!
+mChunk = get q36Pc 0
+for t ulong 4
+qLit 52 t
+qMadReg 53 52 22 23
+qLit 54 0
+qLit 56 1024
+qLit 57 256
+mSt = get q36Pc 0
+qIadd 58 54 14
+qIadd 59 53 58
+qicImm 9 20 59 6 4 qW1
+qic 11 55 20 QZ 0 qLd
+qLit 52 mul t 4096
+qMad 58 58 4 52
+qic 0 QZ QZ QZ 0 qW0
+qic 50 QZ 58 55 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qIadd 54 54 57
+qic 28 QZ 54 56 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mSt get q36Pc 0 qAlu4
+end
+qBar
+qMad 4 10 64 QZ
+qNum 55 -8.0f32
+for b ulong 2
+qic 57 24 0 QZ 0 qcw 2 0 7 0 1
+qic 11 12 16 QZ 0 qcw 2 0 7 0 1
+qic 0 QZ QZ QZ 0 qW0
+qic 28 QZ 11 13 0 qCmp
+qicImm 8 52 12 QZ 65536 qAlu1
+qic 18 53 12 QZ 0xffff0000 qAlu4
+put q36Guard 0 1
+qicImm 8 52 53 QZ 1 qAlu4
+qicImm 8 12 52 QZ 1 qAlu4
+for w ulong 4
+qW4M4AccumWord w
+end
+qicImm 9 0 13 0 512 qAlu1
+qicImm 9 16 13 16 64 qAlu1
+if eq b 0
+qLit 52 2048
+qIadd 4 4 52
+end
+end
+qBar
+qLit 52 1024
+qIadd 23 23 52
+qIadd 3 3 13
+qic 28 QZ 3 2 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mChunk get q36Pc 0 qAlu4
+for t ulong 4
+qWarpRedSum add 48 t 52 16
+end
+qic 28 QZ 10 13 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+for t ulong 4
+qLit 52 t
+qMadReg 53 52 60 61
+qIadd 53 53 18
+qicImm 9 20 53 8 4 qAlu4
+qic 12 QZ 20 add 48 t 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+end
+
+note =========================================================================
+note L (37): qW4B32GroupedM4Gu -- 1-launch 4-row/warp Batched (B<=8) 9-Expert W4 Gate+Up GEMV!
+note Replaces qPreMoeBuildGroups + shared_gu + qPreW4MoeHmma(GU) in ONE launch (L2-coalesced)!
+note Args: QP_XN[B,2048] f32 (R0:1), W_pool[257,1024,256] (R2:3), S_pool[257,1024,32] (R4:5),
+note       QP_IDS[B,8] u32 (R6:7), QP_EMID[B,9,1024] f32 (R8:9).
+note Grid: (32, B*9, 1), Block: 256, SMEM: 8192.
+note =========================================================================
+fn qW4B32GroupedM4Gu to void
+qStart 5
+note Preserve y = blockIdx.y in R23; decode t = (y * 7282) >> 16 -> xOff = t * 2048 (R22)
+qicImm 8 23 18 QZ 1 qAlu4
+qMad 22 23 7282 QZ
+qic 17 22 22 QZ 16 qAlu4
+qMad 22 22 2048 QZ
+qLit 20 2048
+qStageX128 0 20 22
+note Restore y -> R18, decode t (R25) and s = y - t*9 (R26)
+qicImm 8 18 23 QZ 1 qAlu4
+qMad 25 18 7282 QZ
+qic 17 25 25 QZ 16 qAlu4
+qMad 26 25 0xfffffff7 18
+note Load expert_id -> R23 (QP_IDS[t*8 + s] for s < 8, 256 for shared slot s == 8)
+qLit 23 256
+qLit 57 8
+bId = qBssy
+qic 28 QZ 26 57 0 qCmp
+skId = qBraFwd 1
+qMad 52 25 8 26
+qicImm 9 16 52 6 4 qW1
+qic 11 23 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qPatch skId 1
+qBsync bId
+note Output C pointer R8:9 += y * 1024 * 4
+qMad 52 18 1024 QZ
+qicImm 9 8 52 8 4 qAlu4
+note Set up K=2048, N=1024 geometry for qW4Loop4R
+qLit 24 256
+qLit 25 32
+qLit 26 2
+qMad 54 23 1024 QZ
+qMad 53 54 32 QZ
+qicImm 9 16 53 4 4 qAlu4
+qicImm 8 12 2 QZ 1 qAlu1
+qicImm 8 13 3 QZ 1 qAlu4
+qic 17 52 14 QZ 5 qAlu4
+qic 18 11 14 QZ 31 qAlu4
+qMad 18 15 32 QZ
+qMad 18 52 4 18
+qLit 19 1024
+qLit 20 32
+qLit 22 2
+qMad 58 11 4 QZ
+for r ulong 4
+qLit 52 r
+qIadd 52 18 52
+qIadd 53 54 52
+qMadReg 53 53 24 58
+qicImm 9 mul r 2 53 12 4 qAlu4
+end
+qMad 10 11 128 QZ
+qLit 21 0
+qLit 23 1
+qW4Loop4R
+end
+
+note =========================================================================
+note M (38): qW4B32GroupedM4Dn -- FUSED SwiGLU*weight + zero-loop 4-row/half-warp Batched (B<=8) W4 Down_proj!
+note Replaces qPreSwiglu9Bf16 + shared_dn + qPreW4MoeHmma(DN) in ONE launch (ZERO QP_ESWB DRAM traffic)!
+note Args: QP_EMID[B,9,1024] (R0:1), W_pool[257,2048,64] (R2:3), S_pool[257,2048,8] (R4:5),
+note       QP_IDS[B,8] (R6:7), QP_EOUT[B,9,2048] (R8:9), QP_WTS[B,8] (R10:11), QP_SHG[B] (R12:13).
+note Grid: (32, B*9, 1), Block: 256, SMEM: 2048.
+note =========================================================================
+fn qW4B32GroupedM4Dn to void
+qStart 7
+note Decode t (R25) and s (R26) from y = blockIdx.y (R18)
+qMad 25 18 7282 QZ
+qic 17 25 25 QZ 16 qAlu4
+qMad 26 25 0xfffffff7 18
+note Load expert_id (R23) and weight w (R27 = WTS[t*8+s] if s<8 else sigmoid(SHG[t]))
+qNum 59 -1.4426950408889634f32
+qNum 60 1.0f32
+qLit 57 8
+bId = qBssy
+qic 28 QZ 26 57 0 qCmp
+skId = qBraFwd 1
+qMad 52 25 8 26
+qicImm 9 16 52 6 4 qW1
+qic 11 23 16 QZ 0 qLd
+qicImm 9 16 52 10 4 qW1
+qic 11 27 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qPatch skId 1
+qBsync bId
+bSh = qBssy
+qic 28 QZ 26 57 0 qCmp
+skSh = qBraFwd 2
+qLit 23 256
+qicImm 9 16 25 12 4 qW1
+qic 11 27 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qSig 27 27 59 60
+qPatch skSh 2
+qBsync bSh
+note Fused SwiGLU * w staging into SMEM[0..2047]
+qMad 55 18 1024 QZ
+qIadd 53 55 14
+qicImm 9 16 53 0 4 qW1
+qic 11 54 16 QZ 0 qLd
+qLit 52 512
+qIadd 53 53 52
+qicImm 9 16 53 0 4 qW1
+qic 11 56 16 QZ 0 qLd
+qLit 52 256
+qIadd 53 55 14
+qIadd 53 53 52
+qicImm 9 16 53 0 4 qW1
+qic 11 57 16 QZ 0 qLd
+qLit 52 512
+qIadd 53 53 52
+qicImm 9 16 53 0 4 qW1
+qic 11 58 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qSig 52 54 59 60
+qic 32 54 54 52 0 qAlu4
+qic 32 54 54 56 0 qAlu4
+qSig 52 57 59 60
+qic 32 57 57 52 0 qAlu4
+qic 32 57 57 58 0 qAlu4
+qicImm 8 20 27 QZ 1 qAlu4
+qMad 53 14 4 QZ
+qLit 52 1024
+qIadd 55 53 52
+qic 50 QZ 53 54 0 qSt
+qic 50 QZ 55 57 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qBar
+note Offset QP_EOUT (R8:9) += y * 2048 * 4
+qMad 52 18 2048 QZ
+qicImm 9 8 52 8 4 qAlu4
+note Save S_pool (R4:5) -> R16:17, W_pool (R2:3) -> R12:13
+qicImm 8 16 4 QZ 1 qAlu1
+qicImm 8 17 5 QZ 1 qAlu1
+qicImm 8 12 2 QZ 1 qAlu1
+qicImm 8 13 3 QZ 1 qAlu4
+note hw = tid >> 4, lane = tid & 15 (R11), row0 = blockIdx.x*64 + hw*4 (R18)
+qic 17 52 14 QZ 4 qAlu4
+qic 18 11 14 QZ 15 qAlu4
+qMad 18 15 64 QZ
+qMad 18 52 4 18
+qMad 19 23 2048 QZ
+qMad 58 11 4 QZ
+qic 17 56 11 QZ 1 qAlu4
+for r ulong 4
+qLit 52 r
+qIadd 52 18 52
+qIadd 53 19 52
+qMad 53 53 64 58
+qicImm 9 mul r 2 53 12 4 qAlu4
+end
+qic 57 24 0 QZ 0 qcw 2 0 7 0 1
+qic 57 28 2 QZ 0 qcw 2 0 7 0 1
+qic 57 32 4 QZ 0 qcw 2 0 7 0 1
+qic 57 36 6 QZ 0 qcw 2 0 7 0 1
+qIadd 53 19 18
+qMad 53 53 8 56
+qLit 59 8
+qicImm 9 52 53 16 4 qAlu4
+qicImm 9 54 59 52 4 qAlu4
+qicImm 9 56 59 54 4 qAlu4
+qicImm 9 58 59 56 4 qAlu4
+qic 11 12 52 QZ 0 qcw 2 0 7 0 1
+qic 11 13 54 QZ 0 qcw 2 0 7 0 1
+qic 11 14 56 QZ 0 qcw 2 0 7 0 1
+qic 11 15 58 QZ 0 qcw 2 0 7 0 1
+qic 0 QZ QZ QZ 0 qW0
+qic 18 56 11 QZ 1 qAlu4
+qLit 23 1
+qic 28 QZ 56 23 0 qCmp
+for r ulong 4
+qicImm 8 52 add 12 r QZ 65536 qAlu1
+qic 18 53 add 12 r QZ 0xffff0000 qAlu4
+put q36Guard 0 1
+qicImm 8 52 53 QZ 1 qAlu4
+qicImm 8 add 12 r 52 QZ 1 qAlu4
+end
+for r ulong 4
+qNum add 48 r 0.0f32
+end
+qMad 10 11 128 QZ
+qW4MacBlock 10 12 13 14 15
+for r ulong 4
+qWarpRedSum add 48 r 52 8
+end
+qic 28 QZ 11 23 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+for r ulong 4
+qic 32 add 48 r add 48 r 20 0 qAlu4
+qLit 52 r
+qIadd 52 18 52
+qicImm 9 54 52 8 4 qAlu4
+qic 12 QZ 54 add 48 r 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+end
+
+fn q36Kernel mode uchar to bool
+if eq mode 97
+qBf16GemvFast
+ret true
+end
+if eq mode 98
+qFp8B128GemvFast
+ret true
+end
+if eq mode 99
+qFp8B128Grouped8Fast
+ret true
+end
+if eq mode 100
+qRouterTop8Fast
+ret true
+end
+if eq mode 101
+qSwiglu8Fast
+ret true
+end
+if eq mode 102
+qMoeCombineRmsFast
+ret true
+end
+if eq mode 103
+qGdnStepBf16Fast
+ret true
+end
+if eq mode 104
+qAttnHd256SplitFast
+ret true
+end
+if eq mode 105
+qAttnHd256ReduceGateFast
+ret true
+end
+if eq mode 106
+qW4LmheadScreenFast
+ret true
+end
+if eq mode 107
+qBf16RescoreCands
+ret true
+end
+if eq mode 108
+qW4B32Grouped8Fast
+ret true
+end
+if eq mode 109
+qW4B32GemvFast
+ret true
+end
+if eq mode 110
+qGdnStepRealF32
+ret true
+end
+if eq mode 111
+qSwiglu9Fast
+ret true
+end
+if eq mode 112
+qVocabChunkTop64
+ret true
+end
+if eq mode 113
+qMoeCombine9Add
+ret true
+end
+if eq mode 114
+qGdnConvL2Fast
+ret true
+end
+if eq mode 115
+qRmsNormAddFast
+ret true
+end
+if eq mode 116
+qGdnDecayBetaFast
+ret true
+end
+if eq mode 117
+qFp8B128Grouped8Strided
+ret true
+end
+if eq mode 118
+qRouterTop8Lex
+ret true
+end
+if eq mode 119
+qFaPrepKvGpu
+ret true
+end
+if eq mode 120
+qFaAttendGpu
+ret true
+end
+if eq mode 121
+qFp8ToW4B32Quant
+ret true
+end
+if eq mode 122
+qW4B32Gemv4R
+ret true
+end
+if eq mode 123
+qW4B32Grouped94R
+ret true
+end
+if eq mode 124
+qGdnStepRealBf16
+ret true
+end
+if eq mode 125
+qW4B32Grouped9Dn4R
+ret true
+end
+if eq mode 126
+qMoeCombine9RmsFast
+ret true
+end
+if eq mode 127
+qBf16Gemv1R
+ret true
+end
+if eq mode 128
+qFaPrepQDecGpu
+ret true
+end
+if eq mode 129
+qFaAttendSplitF32
+ret true
+end
+if eq mode 130
+qFaReduceGateDec
+ret true
+end
+if eq mode 131
+qGdnStepRealBf16Packed
+ret true
+end
+if eq mode 132
+qWtblPatch
+ret true
+end
+if eq mode 133
+qMoeCombine9RmsWtbl
+ret true
+end
+if eq mode 134
+qFastWFold
+ret true
+end
+if eq mode 135
+qFastWUpdateAlarm
+ret true
+end
+if eq mode 136
+qFaPrepKvInt8
+ret true
+end
+if eq mode 137
+qFaAttendSplitInt8
+ret true
+end
+if eq mode 138
+qW4B32GemmM4
+ret true
+end
+if eq mode 139
+qW4B32GroupedM4Gu
+ret true
+end
+if eq mode 140
+qW4B32GroupedM4Dn
+ret true
+end
+ret false
+end

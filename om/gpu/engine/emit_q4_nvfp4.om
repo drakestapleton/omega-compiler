@@ -1,0 +1,1674 @@
+note SPDX-License-Identifier: MIT
+note Copyright (c) 2026 Drake Stapleton <drake@aienos.com>
+note om/gpu/engine/emit_nvfp4.om: Pure Seeded-OM-2 SM121 Blackwell NVFP4 (FP4 E2M1 + FP8 E4M3 block-16) SASS Kernels.
+note Format:
+note   - Weights W_nvfp4: [N, K/8] u32 (2x 4-bit FP4 E2M1 nibbles/byte, low nibble = even elem)
+note   - Scales  S_nvfp4: [N, K/64] u32 (4x unsigned FP8 E4M3 scale bytes per u32, 1 byte per 16 elems)
+note   - Fixed shift = 32.0 (stored E4M3 = clamp(amax/6.0 * 32.0, 0, 448), LUT pre-scaled by 1/32 = 2^-5 exact!)
+note   - Identical 4.5 bits/weight memory footprint & kernel ABI to W4 block-32, with 2x finer block-16 granularity!
+note Modes:
+note   420: uFp8ToNvfp4Quant -- On-GPU FP8 block-128 -> NVFP4 E2M1 + E4M3 block-16 quantizer
+note   421: uBf16ToNvfp4Quant -- On-GPU BF16 -> NVFP4 E2M1 + E4M3 block-16 quantizer
+note   422: uNvfp4Gemv4R512  -- 4-row/warp LDG.E.64 + 2 KiB SMEM NVFP4 GEMV for any K % 512 == 0
+note   423: uNvfp4GemmB8     -- Batched B=8 NVFP4 GEMM for any K % 128 == 0
+note   424: uMoeNvfp4Gu      -- Fused Top-K MoE NVFP4 gate+up+SiLU*up
+note   425: uMoeNvfp4DnAdd   -- Fused Top-K MoE NVFP4 down_proj + weighted sum + gated shared expert
+note   426: uNvfp4GemvAnyK   -- Universal NVFP4 GEMV for any K % 128 == 0
+
+note Helper: store 16 pre-scaled (E2M1 * 2^-5) float32 entries into SMEM[smLutOff + 0..60]
+note Clobbers: R52, R53, R54. Reads R14 (tid). Ends with qBar.
+fn uNvfp4PutLut1 off ulong val f32 to void
+qLit 52 off
+qNum 53 val
+qic 50 QZ 52 53 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+
+fn uNvfp4InitLut smLutOff ulong to void
+qLit 54 1
+bLt = qBssy
+qic 28 QZ 14 54 0 qCmp
+skLt = qBraFwd 1
+note Pre-scaled by 2^-8 = 0.00390625 (NVFP4_SHIFT = 256.0 -> amax range [4.5e-5, 10.5], exact power of 2!)
+uNvfp4PutLut1 add smLutOff 0 f32 0.0f32
+uNvfp4PutLut1 add smLutOff 4 f32 0.001953125f32
+uNvfp4PutLut1 add smLutOff 8 f32 0.00390625f32
+uNvfp4PutLut1 add smLutOff 12 f32 0.005859375f32
+uNvfp4PutLut1 add smLutOff 16 f32 0.0078125f32
+uNvfp4PutLut1 add smLutOff 20 f32 0.01171875f32
+uNvfp4PutLut1 add smLutOff 24 f32 0.015625f32
+uNvfp4PutLut1 add smLutOff 28 f32 0.0234375f32
+uNvfp4PutLut1 add smLutOff 32 f32 -0.0f32
+uNvfp4PutLut1 add smLutOff 36 f32 -0.001953125f32
+uNvfp4PutLut1 add smLutOff 40 f32 -0.00390625f32
+uNvfp4PutLut1 add smLutOff 44 f32 -0.005859375f32
+uNvfp4PutLut1 add smLutOff 48 f32 -0.0078125f32
+uNvfp4PutLut1 add smLutOff 52 f32 -0.01171875f32
+uNvfp4PutLut1 add smLutOff 56 f32 -0.015625f32
+uNvfp4PutLut1 add smLutOff 60 f32 -0.0234375f32
+qPatch skLt 1
+qBsync bLt
+qBar
+end
+
+note Helper: decode unsigned FP8 E4M3 byte (0..126) in bReg -> F32 in dstReg (pure ALU, 0 memory!)
+note Clobbers: R52, R53, R54.
+fn qS1 to ulong
+ret qcw 1 7 7 0 0
+end
+
+note FAST-003 zero-bubble E4M3 decode: overlaps normal-path ALU + ISETP with I2F SFU latency!
+fn uNvfp4DecodeE4M3 dstReg ulong bReg ulong to void
+qic 38 52 bReg QZ 0 qMufu
+qicImm 8 53 bReg QZ 1048576 qS1
+qic 2 54 QZ QZ 0x3c000000 qAlu4
+qic 14 53 53 54 0 qS1
+qic 2 54 QZ QZ 8 qAlu4
+qic 28 QZ bReg 54 0 qCmp
+qic 0 QZ QZ QZ 0 qW0
+qNum 54 0.001953125f32
+qic 32 52 52 54 0 qAlu4
+qicImm 8 dstReg 52 QZ 1 qS1
+put q36Guard 0 1
+qicImm 8 dstReg 53 QZ 1 qAlu4
+end
+
+note FAST-003 zero-bubble byte extract (stall=1 independent, >=6-cyc SM121 ALU latency, qCmp ISETP)
+fn uPickNvfp4Scale dstReg ulong sPackReg ulong bSelReg ulong to void
+qic 18 56 bSelReg QZ 3 qS1
+qic 18 52 sPackReg QZ 255 qS1
+qic 17 53 sPackReg QZ 8 qS1
+qic 17 54 sPackReg QZ 16 qS1
+qic 17 55 sPackReg QZ 24 qAlu4
+qic 18 53 53 QZ 255 qS1
+qic 18 54 54 QZ 255 qS1
+qic 18 55 55 QZ 255 qS1
+qic 2 57 QZ QZ 1 qAlu4
+qicImm 8 dstReg 52 QZ 1 qS1
+qic 28 QZ 56 57 0 qCmp
+put q36Guard 0 1
+qicImm 8 dstReg 53 QZ 1 qS1
+qic 2 57 QZ QZ 2 qAlu4
+qic 28 QZ 56 57 0 qCmp
+put q36Guard 0 1
+qicImm 8 dstReg 54 QZ 1 qS1
+qic 2 57 QZ QZ 3 qAlu4
+qic 28 QZ 56 57 0 qCmp
+put q36Guard 0 1
+qicImm 8 dstReg 55 QZ 1 qAlu4
+uNvfp4DecodeE4M3 dstReg dstReg
+end
+
+note FAST-003 zero-bubble nibble address prep into R52..R55 (1-inst IMAD + stall=1/6, saves 37 cyc/4w!)
+fn uNvfp4PrepAddr4 wReg ulong smLutOff ulong to void
+qic 18 52 wReg QZ 15 qS1
+qic 17 53 wReg QZ 4 qS1
+qic 17 54 wReg QZ 8 qS1
+qic 17 55 wReg QZ 12 qAlu4
+qic 18 53 53 QZ 15 qS1
+qic 18 54 54 QZ 15 qS1
+qic 18 55 55 QZ 15 qAlu4
+if ne smLutOff 0
+qic 2 56 QZ QZ smLutOff qAlu4
+qicImm 8 52 52 56 4 qS1
+qicImm 8 53 53 56 4 qS1
+qicImm 8 54 54 56 4 qS1
+qicImm 8 55 55 56 4 qAlu4
+else
+qicImm 8 52 52 QZ 4 qS1
+qicImm 8 53 53 QZ 4 qS1
+qicImm 8 54 54 QZ 4 qS1
+qicImm 8 55 55 QZ 4 qAlu4
+end
+end
+
+note FAST-003 zero-bubble 4-way LDS + 2-way parallel FMUL/FADD tree into baccReg
+fn uNvfp4LdMac4 xBase ulong baccReg ulong to void
+qic 49 56 52 QZ 0 qLd
+qic 49 57 53 QZ 0 qLd
+qic 49 58 54 QZ 0 qLd
+qic 49 59 55 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic4 33 baccReg 56 xBase baccReg qS1
+qic 32 52 57 add xBase 1 0 qS1
+qic 32 53 58 add xBase 2 0 qS1
+qic 32 54 59 add xBase 3 0 qAlu4
+qic 30 52 52 53 0 qS1
+qic 30 baccReg baccReg 54 0 qAlu4
+qic 30 baccReg baccReg 52 0 qAlu4
+end
+
+note Helper: unpack low 4 E2M1 nibbles of wReg via SMEM[smLutOff + nib*4], FMA with xBase..xBase+3 -> baccReg
+note Clobbers: R52..R59.
+fn uNvfp4Unpack4 wReg ulong xBase ulong smLutOff ulong baccReg ulong to void
+uNvfp4PrepAddr4 wReg smLutOff
+uNvfp4LdMac4 xBase baccReg
+end
+
+note Helper: unpack 8 E2M1 nibbles from wReg against 8 SMEM floats at smOffReg+baseOff -> baccReg
+note Overlaps lo-4 LUT address prep completely with LDS.128 X latency!
+fn uNvfp4Mac8Smem wReg ulong smOffReg ulong baseOff ulong smLutOff ulong baccReg ulong to void
+qic 58 40 smOffReg QZ baseOff qLd
+qic 58 44 smOffReg QZ add baseOff 16 qLd
+uNvfp4PrepAddr4 wReg smLutOff
+qic 0 QZ QZ QZ 0 qW0
+uNvfp4LdMac4 40 baccReg
+qic 17 59 wReg QZ 16 qAlu4
+uNvfp4Unpack4 59 44 smLutOff baccReg
+end
+
+note Helper: quantize 4-nibble block from wReg (low 16b) against x in R40..R43, scale in sReg -> accReg
+fn uNvfp4Mac4Lane wReg ulong sReg ulong smLutOff ulong accReg ulong to void
+qNum 39 0.0f32
+uNvfp4Unpack4 wReg 40 smLutOff 39
+qic4 33 accReg 39 sReg accReg qAlu4
+end
+
+note Helper: quantize 32 lanes (= TWO independent 16-element NVFP4 blocks: 0..15 and 16..31)
+note Input: R24 = f32 weight, R19 = lane (0..31), R6:7 = W_nvfp4 base, dstOffReg = u32 word offset for lane 0.
+note Output: writes 4 u32 words to W_nvfp4[dstOffReg..dstOffReg+3]; lane 0 gets b0|(b1<<8) in R25.
+note Clobbers: R25..R31, R52..R57.
+fn uNvfp4Thresh th f32 to void
+qNum 52 th
+qic 34 0 28 52 0x03f04000 qCmp
+put q36Guard 0 1
+qIadd 30 30 54
+end
+
+fn uQuant16Nvfp4Pack dstOffReg ulong to void
+note 16-lane butterfly max of |w| -> R25 (op 60 = SHFL.BFLY, lanes 0..15 and 16..31 independent!)
+qic 18 25 24 QZ 0x7fffffff qAlu4
+qic 60 52 25 QZ 1 qShfl
+qic 0 QZ QZ QZ 0 qW0
+qic 37 25 25 52 0 qAlu4
+qic 60 52 25 QZ 2 qShfl
+qic 0 QZ QZ QZ 0 qW0
+qic 37 25 25 52 0 qAlu4
+qic 60 52 25 QZ 4 qShfl
+qic 0 QZ QZ QZ 0 qW0
+qic 37 25 25 52 0 qAlu4
+qic 60 52 25 QZ 8 qShfl
+qic 0 QZ QZ QZ 0 qW0
+qic 37 25 25 52 0 qAlu4
+note v = clamp(amax * (256.0 / 6.0), 0.0, 448.0) -> R26
+qNum 26 42.6666679f32
+qic 32 26 25 26 0 qAlu4
+qNum 27 448.0f32
+qic 36 26 26 27 0 qAlu4
+note Subnormal byte: b_sub = int(v * 512.0 + 0.5) -> R27
+qNum 28 512.0f32
+qNum 29 0.5f32
+qic4 33 27 26 28 29 qAlu4
+qic 39 27 27 QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+note Normal byte: b_norm = min(((u + 0x00080000 - 0x3c000000) >> 20), 126) -> R28
+qLit 52 0xc4080000
+qIadd 28 26 52
+qic 17 28 28 QZ 20 qAlu4
+qLit 52 127
+qLit 53 126
+qic 28 QZ 28 52 0 qCmp
+put q36Guard 0 1
+qicImm 8 28 53 QZ 1 qAlu4
+note Select E4M3 byte -> R25: if v > 0.015624999f32 use R28 else R27
+qNum 52 0.015624999f32
+qic 34 0 26 52 0x03f04000 qCmp
+qicImm 8 25 27 QZ 1 qAlu4
+put q36Guard 0 1
+qicImm 8 25 28 QZ 1 qAlu4
+note Decode R25 -> s_eff = e4m3(b) * 0.00390625 -> R26; inv_scale = (s_eff > 1e-12) ? 1/s_eff : 0 -> R29
+uNvfp4DecodeE4M3 26 25
+qNum 52 0.00390625f32
+qic 32 26 26 52 0 qAlu4
+qNum 28 0.000000000001f32
+qNum 29 0.0f32
+bNz = qBssy
+qic 34 0 26 28 0x03f04000 qCmp
+skNz = qBraFwd 2
+qic 40 29 26 QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+qPatch skNz 2
+qBsync bNz
+note Quantize q = w * inv_scale -> E2M1 nibble in R30 (0..15)
+qic 32 27 24 29 0 qAlu4
+qic 18 28 27 QZ 0x7fffffff qAlu4
+qLit 30 0
+qLit 54 1
+uNvfp4Thresh f32 0.25f32
+uNvfp4Thresh f32 0.75f32
+uNvfp4Thresh f32 1.25f32
+uNvfp4Thresh f32 1.75f32
+uNvfp4Thresh f32 2.5f32
+uNvfp4Thresh f32 3.5f32
+uNvfp4Thresh f32 5.0f32
+qic 17 52 27 QZ 28 qAlu4
+qic 18 52 52 QZ 8 qAlu4
+qIadd 30 30 52
+note Pack 8 nibbles across lanes (lane & 7 == 0..7) via SHFL.BFLY 1, 2, 4
+qic 42 52 30 QZ 1 qShfl
+qic 0 QZ QZ QZ 0 qW0
+qMad 30 52 16 30
+qic 42 52 30 QZ 2 qShfl
+qic 0 QZ QZ QZ 0 qW0
+qMad 30 52 256 30
+qic 42 52 30 QZ 4 qShfl
+qic 0 QZ QZ QZ 0 qW0
+qMad 30 52 65536 30
+note Lanes (lane & 7) == 0 store 1 u32 to W_nvfp4[dstOffReg + (lane >> 3)]
+qic 18 31 19 QZ 7 qAlu4
+qLit 57 1
+bSt = qBssy
+qic 28 QZ 31 57 0 qCmp
+skSt = qBraFwd 1
+qic 17 52 19 QZ 3 qAlu4
+qIadd 52 dstOffReg 52
+qicImm 9 16 52 6 4 qAlu4
+qic 12 QZ 16 30 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skSt 1
+qBsync bSt
+note Combine lane 0's b0 and lane 16's b1 -> b0 | (b1 << 8) in R25 (for lane 0)
+qic 42 52 25 QZ 16 qShfl
+qic 0 QZ QZ QZ 0 qW0
+qMad 25 52 256 25
+end
+
+note =========================================================================
+note Mode 420: uFp8ToNvfp4Quant -- On-GPU FP8 block-128 -> NVFP4 E2M1 + E4M3 block-16
+note Args: W_fp8[N,K] (R0:1), S_fp8[N/128,K/128] (R2:3), lut[256] (R4:5),
+note       W_nvfp4[N,K/8] u32 (R6:7), S_nvfp4[N,K/64] u32 (R8:9), K (40), N (44).
+note Grid: (ceil(N/4), 1, 1), Block: 128 (4 warps), SMEM: 1024 (LUT).
+note =========================================================================
+fn uFp8ToNvfp4Quant to void
+qStart 5
+qParam 20 40
+qParam 21 44
+qicImm 9 16 14 4 4 qW1
+qic 11 52 16 QZ 0 qLd
+qLit 54 128
+qIadd 55 14 54
+qicImm 9 16 55 4 4 qW1
+qic 11 53 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qMad 56 14 4 QZ
+qic 50 QZ 56 52 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qMad 57 55 4 QZ
+qic 50 QZ 57 53 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qBar
+qic 17 18 14 QZ 5 qAlu4
+qic 18 19 14 QZ 31 qAlu4
+qMad 22 15 4 18
+qic 28 QZ 22 21 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+qic 17 36 20 QZ 3 qAlu4
+qMadReg 36 22 36 QZ
+qic 17 39 20 QZ 6 qAlu4
+qMadReg 37 22 39 QZ
+qic 17 38 22 QZ 7 qAlu4
+qic 17 52 20 QZ 7 qAlu4
+qMadReg 38 38 52 QZ
+qMadReg 40 22 20 QZ
+qLit 41 0
+qLit 42 1
+mBp = get q36Pc 0
+note Half 0: col = bp * 64 + lane (R43)
+qMad 43 41 64 19
+qIadd 44 40 43
+qic 17 45 44 QZ 2 qAlu4
+qicImm 9 16 45 0 4 qW1
+qic 11 46 16 QZ 0 qLd
+qic 17 47 43 QZ 7 qAlu4
+qIadd 47 38 47
+qicImm 9 16 47 2 4 qW1
+qic 11 48 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qExtractLaneByte
+qMad 46 46 4 QZ
+qic 49 24 46 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 32 24 24 48 0 qAlu4
+qMad 58 41 8 36
+uQuant16Nvfp4Pack 58
+qicImm 8 34 25 QZ 1 qAlu4
+note Half 1: col = bp * 64 + 32 + lane (R43)
+qLit 52 32
+qIadd 43 43 52
+qIadd 44 40 43
+qic 17 45 44 QZ 2 qAlu4
+qicImm 9 16 45 0 4 qW1
+qic 11 46 16 QZ 0 qLd
+qic 17 47 43 QZ 7 qAlu4
+qIadd 47 38 47
+qicImm 9 16 47 2 4 qW1
+qic 11 48 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qExtractLaneByte
+qMad 46 46 4 QZ
+qic 49 24 46 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 32 24 24 48 0 qAlu4
+qLit 52 4
+qIadd 58 58 52
+uQuant16Nvfp4Pack 58
+qMad 34 25 65536 34
+note Lane 0 writes 4 packed E4M3 scale bytes to S_nvfp4[s64Row + bp]
+qLit 57 1
+bSc = qBssy
+qic 28 QZ 19 57 0 qCmp
+skSc = qBraFwd 1
+qIadd 52 37 41
+qicImm 9 16 52 8 4 qAlu4
+qic 12 QZ 16 34 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skSc 1
+qBsync bSc
+qIadd 41 41 42
+qic 28 QZ 41 39 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mBp get q36Pc 0 qAlu4
+end
+
+note =========================================================================
+note Mode 421: uBf16ToNvfp4Quant -- On-GPU BF16 -> NVFP4 E2M1 + E4M3 block-16
+note Args: W_bf16[N,K/2] u32 (R0:1), W_nvfp4[N,K/8] u32 (R2:3), S_nvfp4[N,K/64] u32 (R4:5), K (24), N (28).
+note Grid: (ceil(N/8), 1, 1), Block: 256, SMEM: 0.
+note =========================================================================
+fn uBf16ToNvfp4Quant to void
+qStart 3
+qParam 12 24
+qParam 10 28
+qicImm 8 6 2 QZ 1 qAlu1
+qicImm 8 7 3 QZ 1 qAlu4
+qic 17 11 14 QZ 5 qAlu4
+qic 18 19 14 QZ 31 qAlu4
+qMad 20 15 8 11
+qic 28 QZ 20 10 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+qic 17 13 12 QZ 1 qAlu1
+qic 17 18 12 QZ 3 qAlu1
+qic 17 35 12 QZ 6 qAlu4
+qLit 34 0
+qLit 36 1
+mBlk = get q36Pc 0
+qMadReg 37 20 13 QZ
+qMad 38 34 32 37
+qic 17 39 19 QZ 1 qAlu4
+qIadd 38 38 39
+qicImm 9 16 38 0 4 qW1
+qic 11 24 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 18 40 19 QZ 1 qAlu4
+qic 28 QZ 40 36 0 qCmp
+qicImm 8 41 24 QZ 65536 qAlu1
+qic 18 42 24 QZ 0xffff0000 qAlu4
+put q36Guard 0 1
+qicImm 8 41 42 QZ 1 qAlu4
+qicImm 8 24 41 QZ 1 qAlu4
+qMadReg 43 20 18 QZ
+qMad 44 34 8 43
+uQuant16Nvfp4Pack 44
+qicImm 8 58 25 QZ 1 qAlu4
+qLit 45 16
+qIadd 38 38 45
+qicImm 9 16 38 0 4 qW1
+qic 11 24 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 18 40 19 QZ 1 qAlu4
+qic 28 QZ 40 36 0 qCmp
+qicImm 8 41 24 QZ 65536 qAlu1
+qic 18 42 24 QZ 0xffff0000 qAlu4
+put q36Guard 0 1
+qicImm 8 41 42 QZ 1 qAlu4
+qicImm 8 24 41 QZ 1 qAlu4
+qLit 45 4
+qIadd 44 44 45
+uQuant16Nvfp4Pack 44
+qMad 58 25 65536 58
+bSc = qBssy
+qic 28 QZ 19 36 0 qCmp
+skSc = qBraFwd 1
+qMadReg 49 20 35 34
+qicImm 9 16 49 4 4 qAlu4
+qic 12 QZ 16 58 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skSc 1
+qBsync bSc
+qIadd 34 34 36
+qic 28 QZ 34 35 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mBlk get q36Pc 0 qAlu4
+end
+
+note =========================================================================
+note Mode 422: uNvfp4Gemv4R512 -- 4-row/warp LDG.E.64 + 2 KiB SMEM NVFP4 GEMV (K % 512 == 0)
+note Args: x[K] (R0:1), W[N,K/8] u32 (R2:3), S[N,K/64] u32 (R4:5), C[N] (R6:7), K (32), N (36).
+note Grid: (ceil(N/32), 1, 1), Block: 256 (8 warps x 4 rows = 32 rows/CTA), SMEM: 2144.
+note   SMEM[0..2047] = x[512] f32, SMEM[2048..2111] = E2M1 LUT[16] f32, SMEM[2112..2119] = x_ptr
+note =========================================================================
+fn uNvfp4Gemv4R512 to void
+qStart 4
+qParam 20 32
+qParam 21 36
+uNvfp4InitLut 2048
+qLit 52 2112
+qLit 53 2116
+qLit 54 1
+bXp = qBssy
+qic 28 QZ 14 54 0 qCmp
+skXp = qBraFwd 1
+qic 50 QZ 52 0 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qic 50 QZ 53 1 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skXp 1
+qBsync bXp
+qBar
+qicImm 8 8 6 QZ 1 qAlu1
+qicImm 8 9 7 QZ 1 qAlu1
+qicImm 8 16 4 QZ 1 qAlu1
+qicImm 8 17 5 QZ 1 qAlu1
+qicImm 8 12 2 QZ 1 qAlu1
+qicImm 8 13 3 QZ 1 qAlu4
+qic 17 52 14 QZ 5 qAlu1
+qic 18 11 14 QZ 31 qAlu4
+qMad 18 15 32 QZ
+qMad 18 52 4 18
+qic 17 24 20 QZ 3 qAlu1
+qic 17 22 20 QZ 9 qAlu1
+qic 17 20 20 QZ 6 qAlu4
+note Clamp row for W/S load (R59 = N - 1) so partial last CTA never faults
+qLit 59 0xffffffff
+qIadd 59 21 59
+qMad 58 11 2 QZ
+for r ulong 4
+qLit 52 r
+qIadd 52 18 52
+qic 28 QZ 52 21 0 qCmp
+put q36Guard 0 1
+qicImm 8 52 59 QZ 1 qAlu4
+qMadReg 53 52 24 58
+qicImm 9 mul r 2 53 12 4 qAlu4
+end
+qMad 10 11 64 QZ
+qLit 21 0
+qLit 23 1
+for r ulong 4
+qNum add 48 r 0.0f32
+end
+mLoop = get q36Pc 0
+qLit 54 2112
+qLit 55 2116
+qic 49 52 54 QZ 0 qLd
+qic 49 53 55 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qMad 54 21 512 QZ
+qMad 54 14 2 54
+qicImm 9 56 54 52 4 qAlu4
+qic 56 24 56 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qMad 54 14 8 QZ
+qic 50 QZ 54 24 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qLit 59 4
+qIadd 54 54 59
+qic 50 QZ 54 25 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qBar
+qic 56 24 0 QZ 0 qLd
+qic 56 26 2 QZ 0 qLd
+qic 56 28 4 QZ 0 qLd
+qic 56 30 6 QZ 0 qLd
+qic 17 60 11 QZ 2 qAlu4
+qMad 60 21 8 60
+qMadReg 60 18 20 60
+qicImm 9 52 60 16 4 qAlu4
+qicImm 9 54 20 52 4 qAlu4
+qicImm 9 56 20 54 4 qAlu4
+qicImm 9 58 20 56 4 qAlu4
+qic 11 12 52 QZ 0 qLd
+qic 11 13 54 QZ 0 qLd
+qic 11 15 56 QZ 0 qLd
+qic 11 19 58 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+uPickNvfp4Scale 12 12 11
+uPickNvfp4Scale 13 13 11
+uPickNvfp4Scale 15 15 11
+uPickNvfp4Scale 19 19 11
+qNum 36 0.0f32
+uNvfp4Mac8Smem 24 10 0 2048 36
+uNvfp4Mac8Smem 25 10 32 2048 36
+qic4 33 48 36 12 48 qAlu4
+qNum 36 0.0f32
+uNvfp4Mac8Smem 26 10 0 2048 36
+uNvfp4Mac8Smem 27 10 32 2048 36
+qic4 33 49 36 13 49 qAlu4
+qNum 36 0.0f32
+uNvfp4Mac8Smem 28 10 0 2048 36
+uNvfp4Mac8Smem 29 10 32 2048 36
+qic4 33 50 36 15 50 qAlu4
+qNum 36 0.0f32
+uNvfp4Mac8Smem 30 10 0 2048 36
+uNvfp4Mac8Smem 31 10 32 2048 36
+qic4 33 51 36 19 51 qAlu4
+qicImm 9 0 23 0 256 qAlu1
+qicImm 9 2 23 2 256 qAlu1
+qicImm 9 4 23 4 256 qAlu1
+qicImm 9 6 23 6 256 qAlu4
+qIadd 21 21 23
+qBar
+qic 28 QZ 21 22 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mLoop get q36Pc 0 qAlu4
+qParam 19 36
+for r ulong 4
+qWarpRedSum add 48 r 52 16
+end
+qic 28 QZ 11 23 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+for r ulong 4
+qLit 52 r
+qIadd 52 18 52
+qic 28 QZ 52 19 0 qCmp
+skO = qBraFwd 1
+qicImm 9 54 52 8 4 qAlu4
+qic 12 QZ 54 add 48 r 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skO 1
+end
+end
+
+note =========================================================================
+note Mode 423: uNvfp4GemmB8 -- Batched B=8 NVFP4 GEMM (reads W & S ONCE for all 8 streams!)
+note Args: X[8,K] (R0:1), W (R2:3), S (R4:5), C[8,N] (R6:7), K (32), N (36).
+note Grid: (ceil(N/8), 1, 1), Block: 256, SMEM: 4192.
+note   SMEM[0..4095] = X[8,128], SMEM[4096..4159] = E2M1 LUT[16], SMEM[4160..4175] = X/C ptrs
+note =========================================================================
+fn uNvfp4GemmB8 to void
+qStart 4
+qParam 20 32
+qParam 19 36
+uNvfp4InitLut 4096
+qLit 54 1
+bSv = qBssy
+qic 28 QZ 14 54 0 qCmp
+skSv = qBraFwd 1
+qLit 52 4160
+qLit 53 4164
+qic 50 QZ 52 0 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qic 50 QZ 53 1 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qLit 52 4168
+qLit 53 4172
+qic 50 QZ 52 6 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qic 50 QZ 53 7 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skSv 1
+qBsync bSv
+qBar
+qic 17 16 14 QZ 5 qAlu1
+qic 18 11 14 QZ 31 qAlu4
+qMad 18 15 8 16
+qLit 59 0xffffffff
+qIadd 59 19 59
+qicImm 8 52 18 QZ 1 qAlu4
+qic 28 QZ 52 19 0 qCmp
+put q36Guard 0 1
+qicImm 8 52 59 QZ 1 qAlu4
+qic 17 12 20 QZ 3 qAlu1
+qic 17 13 20 QZ 6 qAlu1
+qic 17 22 20 QZ 7 qAlu4
+qMadReg 26 52 12 QZ
+qic 17 27 11 QZ 1 qAlu4
+qIadd 26 26 27
+qicImm 9 24 26 2 4 qAlu4
+qMadReg 26 52 13 QZ
+qic 17 27 11 QZ 4 qAlu4
+qIadd 26 26 27
+qicImm 9 28 26 4 4 qAlu4
+qMad 10 11 16 QZ
+for b ulong 8
+qNum b 0.0f32
+end
+qLit 21 0
+qLit 23 1
+mLp = get q36Pc 0
+qLit 54 4160
+qLit 55 4164
+qic 49 52 54 QZ 0 qLd
+qic 49 53 55 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qMadReg 54 16 20 QZ
+qMad 54 21 128 54
+qMad 54 11 4 54
+qicImm 9 56 54 52 4 qAlu4
+qic 57 40 56 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qMad 54 16 512 10
+qLit 59 4
+for j ulong 4
+qic 50 QZ 54 add 40 j 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+if lt j 3
+qIadd 54 54 59
+end
+end
+qBar
+qic 11 34 24 QZ 0 qLd
+qic 11 35 28 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+uPickW4Half 34 11
+qic 17 37 11 QZ 2 qAlu4
+uPickNvfp4Scale 36 35 37
+for b ulong 8
+qic 58 40 10 QZ mul b 512 qLd
+qic 0 QZ QZ QZ 0 qW0
+uNvfp4Mac4Lane 34 36 4096 b
+end
+qicImm 9 24 23 24 64 qAlu1
+qicImm 9 28 23 28 8 qAlu4
+qIadd 21 21 23
+qBar
+qic 28 QZ 21 22 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mLp get q36Pc 0 qAlu4
+for b ulong 8
+qWarpRedSum b 52 16
+end
+qic 28 QZ 11 23 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+qic 28 QZ 18 19 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+qLit 54 4168
+qLit 55 4172
+qic 49 26 54 QZ 0 qLd
+qic 49 27 55 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+for b ulong 8
+qLit 52 b
+qMadReg 52 52 19 18
+qicImm 9 54 52 26 4 qAlu4
+qic 12 QZ 54 b 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+end
+
+note =========================================================================
+note Mode 424: uMoeNvfp4Gu4R -- 4-row/warp LDG.E.64 + 2 KiB SMEM Fused Top-K MoE NVFP4 gate+up+SiLU*up
+note   Supports BOTH B=1 (Grid.y = topK) AND B=8 batched (Grid.y = topK * 8) in ONE launch!
+note Args: x[B,H] (R0:1), W_gu (R2:3), S_gu (R4:5), idsBase (R6:7), out_mid[B,topK,moeI] (R8:9),
+note       topK (40), idsStride (44).
+note Grid: (ceil(moeI/32), topK * B, 1), Block: 256 (8 warps x 4 rows = 32 rows/CTA), SMEM: 2144.
+note   SMEM[0..2047] = x[512], SMEM[2048..2079] = saved args, SMEM[2080..2143] = E2M1 LUT[16].
+note =========================================================================
+fn uMoeNv4Emit4Rows acc0 ulong sStride ulong isUp bool to void
+qic 11 12 32 QZ 0 qLd
+qic 11 13 34 QZ 0 qLd
+qic 11 15 56 QZ 0 qLd
+qic 11 20 58 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+uPickNvfp4Scale 12 12 11
+uPickNvfp4Scale 13 13 11
+uPickNvfp4Scale 15 15 11
+uPickNvfp4Scale 20 20 11
+for r ulong 4
+wA = add 24 mul r 2
+wB = add 25 mul r 2
+sR = ulong 12
+if eq r 1
+sR = ulong 13
+end
+if eq r 2
+sR = ulong 15
+end
+if eq r 3
+sR = ulong 20
+end
+accR = add acc0 r
+if and isUp gt r 1
+accR = add 17 mul sub r 2 2
+end
+qNum 36 0.0f32
+uNvfp4Mac8Smem wA 10 0 2080 36
+uNvfp4Mac8Smem wB 10 32 2080 36
+qic4 33 accR 36 sR accR qAlu4
+end
+end
+
+fn uMoeNvfp4Gu4R to void
+H = get engSpec MS_H
+moeI = get engSpec MS_MOE_I
+wStride = div H 8
+sStride = div H 64
+qStart 5
+uNvfp4InitLut 2080
+qParam 54 40
+qParam 55 44
+qLit 52 0
+qLit 53 1
+qLit 57 0xffffffff
+for bStep ulong 7
+qic 28 QZ 18 54 0 qCmp
+put q36Guard 0 1
+qIadd 52 52 53
+put q36Guard 0 1
+qMadReg 18 54 57 18
+end
+qMad 56 52 H QZ
+qicImm 9 0 56 0 4 qAlu1
+qMadReg 56 52 55 QZ
+qicImm 9 6 56 6 4 qAlu1
+qMadReg 56 52 54 QZ
+qMad 56 56 moeI QZ
+qicImm 9 8 56 8 4 qAlu4
+qLit 54 1
+bXp = qBssy
+qic 28 QZ 14 54 0 qCmp
+skXp = qBraFwd 1
+qLit 52 2048
+qic 50 QZ 52 0 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qLit 52 2052
+qic 50 QZ 52 1 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qLit 52 2056
+qic 50 QZ 52 4 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qLit 52 2060
+qic 50 QZ 52 5 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qLit 52 2064
+qic 50 QZ 52 8 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qLit 52 2068
+qic 50 QZ 52 9 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qLit 52 2072
+qic 50 QZ 52 18 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skXp 1
+qBsync bXp
+qBar
+qicImm 9 16 18 6 4 qW1
+qic 11 19 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qicImm 8 12 2 QZ 1 qAlu1
+qicImm 8 13 3 QZ 1 qAlu1
+qic 17 52 14 QZ 5 qAlu1
+qic 18 11 14 QZ 31 qAlu4
+qMad 18 15 32 QZ
+qMad 18 52 4 18
+qMad 58 19 mul mul 2 moeI wStride QZ
+qMad 58 11 2 58
+for r ulong 4
+qLit 52 r
+qIadd 52 18 52
+qMad 53 52 wStride 58
+qicImm 9 mul r 2 53 12 4 qAlu4
+end
+qMad 16 19 mul mul 2 moeI sStride QZ
+qMad 16 18 sStride 16
+qic 17 52 11 QZ 2 qAlu4
+qIadd 16 16 52
+qMad 10 11 64 QZ
+qLit 21 0
+qLit 22 div H 512
+qLit 23 1
+for r ulong 4
+qNum add 48 r 0.0f32
+end
+qNum 60 0.0f32
+qNum 61 0.0f32
+qNum 17 0.0f32
+qNum 19 0.0f32
+mLoop = get q36Pc 0
+qLit 54 2048
+qLit 55 2052
+qic 49 52 54 QZ 0 qLd
+qic 49 53 55 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qMad 54 21 512 QZ
+qMad 54 14 2 54
+qicImm 9 56 54 52 4 qAlu4
+qic 56 24 56 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qMad 54 14 8 QZ
+qic 50 QZ 54 24 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qLit 59 4
+qIadd 54 54 59
+qic 50 QZ 54 25 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qBar
+qLit 54 2056
+qLit 55 2060
+qic 49 8 54 QZ 0 qLd
+qic 49 9 55 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 56 24 0 QZ 0 qLd
+qic 56 26 2 QZ 0 qLd
+qic 56 28 4 QZ 0 qLd
+qic 56 30 6 QZ 0 qLd
+qMad 52 21 8 16
+qLit 53 sStride
+qicImm 9 32 52 8 4 qAlu4
+qicImm 9 34 53 32 4 qAlu4
+qicImm 9 56 53 34 4 qAlu4
+qicImm 9 58 53 56 4 qAlu4
+uMoeNv4Emit4Rows 48 sStride false
+qLit 52 mul moeI wStride
+qicImm 9 32 52 0 4 qAlu1
+qicImm 9 34 52 2 4 qAlu1
+qicImm 9 56 52 4 4 qAlu1
+qicImm 9 58 52 6 4 qAlu4
+qic 56 24 32 QZ 0 qLd
+qic 56 26 34 QZ 0 qLd
+qic 56 28 56 QZ 0 qLd
+qic 56 30 58 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW1
+qMad 52 21 8 16
+qLit 53 mul moeI sStride
+qIadd 52 52 53
+qLit 53 sStride
+qicImm 9 32 52 8 4 qAlu4
+qicImm 9 34 53 32 4 qAlu4
+qicImm 9 56 53 34 4 qAlu4
+qicImm 9 58 53 56 4 qAlu4
+uMoeNv4Emit4Rows 60 sStride true
+qicImm 9 0 23 0 256 qAlu1
+qicImm 9 2 23 2 256 qAlu1
+qicImm 9 4 23 4 256 qAlu1
+qicImm 9 6 23 6 256 qAlu4
+qIadd 21 21 23
+qBar
+qic 28 QZ 21 22 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mLoop get q36Pc 0 qAlu4
+for r ulong 4
+qWarpRedSum add 48 r 24 16
+end
+qWarpRedSum 60 24 16
+qWarpRedSum 61 24 16
+qWarpRedSum 17 24 16
+qWarpRedSum 19 24 16
+qic 28 QZ 11 23 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+qLit 24 2064
+qLit 25 2068
+qLit 28 2072
+qic 49 8 24 QZ 0 qLd
+qic 49 9 25 QZ 0 qLd
+qic 49 20 28 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qNum 30 -1.4426950408889634f32
+qNum 31 1.0f32
+qLit 29 moeI
+for r ulong 4
+upR = ulong 60
+if eq r 1
+upR = ulong 61
+end
+if eq r 2
+upR = ulong 17
+end
+if eq r 3
+upR = ulong 19
+end
+qSig 35 add 48 r 30 31
+qic 32 add 48 r add 48 r 35 0 qAlu4
+qic 32 add 48 r add 48 r upR 0 qAlu4
+qLit 26 r
+qIadd 26 18 26
+qic 28 QZ 26 29 0 qCmp
+skO = qBraFwd 1
+qMad 27 20 moeI 26
+qicImm 9 24 27 8 4 qAlu4
+qic 12 QZ 24 add 48 r 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skO 1
+end
+end
+
+note =========================================================================
+note Mode 425: uMoeNvfp4DnAdd4R -- 4-row/warp LDG.E.64 + SMEM Fused Top-K MoE NVFP4 down_proj
+note   Supports BOTH B=1 (Grid.y = 1) AND B=8 (Grid.y = 8) in ONE launch!
+note Args: moe_mid[B,K,640] (R0:1), W_dn (R2:3), S_dn (R4:5), idsBase (R6:7), wBase[B,K] (R8:9),
+note       sh_out[B,H] (R10:11), sh_gate_s[B,1] (R12:13), out[B,H] (56,60), idsStride (64).
+note Grid: (ceil(H/32), B, 1), Block: 256 (8 warps x 4 rows = 32 rows/CTA), SMEM: 2688.
+note =========================================================================
+fn uMoeNvDn4SaveArgs to void
+H = get engSpec MS_H
+moeI = get engSpec MS_MOE_I
+topK = get engSpec MS_TOPK
+qParam 55 64
+qMad 52 18 mul topK moeI QZ
+qicImm 9 0 52 0 4 qAlu1
+qMadReg 52 18 55 QZ
+qicImm 9 6 52 6 4 qAlu1
+qMad 52 18 topK QZ
+qicImm 9 8 52 8 4 qAlu1
+qMad 52 18 H QZ
+qicImm 9 10 52 10 4 qAlu1
+qicImm 9 12 18 12 4 qAlu4
+qLit 54 1
+bSv = qBssy
+qic 28 QZ 14 54 0 qCmp
+skSv = qBraFwd 1
+for i ulong 7
+qLit 52 add 2624 mul i 8
+qLit 53 add 2628 mul i 8
+qic 50 QZ 52 mul i 2 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qic 50 QZ 53 add mul i 2 1 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+qParam 52 56
+qParam 53 60
+qMad 54 18 H QZ
+qicImm 9 52 54 52 4 qAlu4
+qLit 54 2680
+qic 50 QZ 54 52 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qLit 54 2684
+qic 50 QZ 54 53 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skSv 1
+qBsync bSv
+qBar
+end
+
+fn uMoeNvDn4StageMid to void
+qLit 54 2624
+qLit 55 2628
+qic 49 52 54 QZ 0 qLd
+qic 49 53 55 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qMad 54 21 640 QZ
+qMad 54 14 2 54
+qicImm 9 56 54 52 4 qAlu4
+qic 56 24 56 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qMad 54 14 8 QZ
+qic 50 QZ 54 24 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qLit 59 4
+qIadd 54 54 59
+qic 50 QZ 54 25 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qic 18 59 14 QZ 63 qAlu4
+qMad 54 21 640 QZ
+qLit 58 512
+qIadd 54 54 58
+qMad 54 59 2 54
+qicImm 9 56 54 52 4 qAlu4
+qic 56 24 56 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qMad 54 59 8 QZ
+qLit 58 2048
+qIadd 54 54 58
+qic 50 QZ 54 24 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qLit 58 4
+qIadd 54 54 58
+qic 50 QZ 54 25 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qBar
+end
+
+fn uMoeNvDn4Chunk0 expWOff ulong wStride ulong expSOff ulong sStride ulong to void
+qLit 54 2632
+qLit 55 2636
+qic 49 12 54 QZ 0 qLd
+qic 49 13 55 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qLit 54 2640
+qLit 55 2644
+qic 49 8 54 QZ 0 qLd
+qic 49 9 55 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qMad 58 20 expWOff QZ
+qMad 58 11 2 58
+for r ulong 4
+qLit 52 r
+qIadd 52 18 52
+qMad 53 52 wStride 58
+qicImm 9 mul r 2 53 12 4 qAlu4
+end
+qic 56 24 0 QZ 0 qLd
+qic 56 26 2 QZ 0 qLd
+qic 56 28 4 QZ 0 qLd
+qic 56 30 6 QZ 0 qLd
+qMad 52 20 expSOff QZ
+qMad 52 18 sStride 52
+qic 17 53 11 QZ 2 qAlu4
+qIadd 52 52 53
+qLit 53 sStride
+qicImm 9 32 52 8 4 qAlu4
+qicImm 9 34 53 32 4 qAlu4
+qicImm 9 56 53 34 4 qAlu4
+qicImm 9 58 53 56 4 qAlu4
+qic 11 12 32 QZ 0 qLd
+qic 11 13 34 QZ 0 qLd
+qic 11 15 56 QZ 0 qLd
+qic 11 37 58 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+uPickNvfp4Scale 12 12 11
+uPickNvfp4Scale 13 13 11
+uPickNvfp4Scale 15 15 11
+uPickNvfp4Scale 37 37 11
+for r ulong 4
+wA = add 24 mul r 2
+wB = add 25 mul r 2
+sR = ulong 12
+accR = ulong 60
+if eq r 1
+sR = ulong 13
+accR = ulong 61
+end
+if eq r 2
+sR = ulong 15
+accR = ulong 17
+end
+if eq r 3
+sR = ulong 37
+accR = ulong 19
+end
+qNum 36 0.0f32
+uNvfp4Mac8Smem wA 10 0 2560 36
+uNvfp4Mac8Smem wB 10 32 2560 36
+qic 32 accR 36 sR 0 qAlu4
+end
+end
+
+fn uMoeNvDn4Chunk1 expWOff ulong wStride ulong expSOff ulong sStride ulong to void
+qLit 54 2632
+qLit 55 2636
+qic 49 12 54 QZ 0 qLd
+qic 49 13 55 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qMad 58 20 expWOff QZ
+qic 17 59 11 QZ 1 qAlu4
+qIadd 58 58 59
+qLit 59 64
+qIadd 58 58 59
+for r ulong 4
+qLit 52 r
+qIadd 52 18 52
+qMad 53 52 wStride 58
+qicImm 9 mul r 2 53 12 4 qAlu4
+end
+qic 11 24 0 QZ 0 qLd
+qic 11 25 2 QZ 0 qLd
+qic 11 26 4 QZ 0 qLd
+qic 11 27 6 QZ 0 qLd
+qMad 52 20 expSOff QZ
+qMad 52 18 sStride 52
+qic 17 53 11 QZ 4 qAlu4
+qIadd 52 52 53
+qLit 53 8
+qIadd 52 52 53
+qLit 53 sStride
+qicImm 9 32 52 8 4 qAlu4
+qicImm 9 34 53 32 4 qAlu4
+qicImm 9 56 53 34 4 qAlu4
+qicImm 9 58 53 56 4 qAlu4
+qic 11 12 32 QZ 0 qLd
+qic 11 13 34 QZ 0 qLd
+qic 11 15 56 QZ 0 qLd
+qic 11 37 58 QZ 0 qLd
+qMad 39 11 16 QZ
+qLit 54 2048
+qIadd 39 39 54
+qic 58 40 39 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+uPickW4Half 24 11
+uPickW4Half 25 11
+uPickW4Half 26 11
+uPickW4Half 27 11
+qic 17 38 11 QZ 2 qAlu4
+uPickNvfp4Scale 12 12 38
+uPickNvfp4Scale 13 13 38
+uPickNvfp4Scale 15 15 38
+uPickNvfp4Scale 37 37 38
+for r ulong 4
+sR = ulong 12
+accR = ulong 60
+if eq r 1
+sR = ulong 13
+accR = ulong 61
+end
+if eq r 2
+sR = ulong 15
+accR = ulong 17
+end
+if eq r 3
+sR = ulong 37
+accR = ulong 19
+end
+qNum 36 0.0f32
+uNvfp4Unpack4 add 24 r 40 2560 36
+qic4 33 accR 36 sR accR qAlu4
+end
+end
+
+fn uMoeNvfp4DnAdd4R to void
+H = get engSpec MS_H
+moeI = get engSpec MS_MOE_I
+topK = get engSpec MS_TOPK
+wStride = div moeI 8
+sStride = div moeI 64
+expWOff = mul H wStride
+expSOff = mul H sStride
+qStart 7
+uNvfp4InitLut 2560
+uMoeNvDn4SaveArgs
+qic 17 52 14 QZ 5 qAlu1
+qic 18 11 14 QZ 31 qAlu4
+qMad 18 15 32 QZ
+qMad 18 52 4 18
+qMad 10 11 64 QZ
+for r ulong 4
+qNum add 48 r 0.0f32
+end
+qLit 21 0
+qLit 22 topK
+qLit 23 1
+mExp = get q36Pc 0
+uMoeNvDn4StageMid
+qLit 54 2648
+qLit 55 2652
+qic 49 52 54 QZ 0 qLd
+qic 49 53 55 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qLit 54 2656
+qLit 55 2660
+qic 49 32 54 QZ 0 qLd
+qic 49 33 55 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qicImm 9 56 21 52 4 qW1
+qic 11 20 56 QZ 0 qLd
+qicImm 9 58 21 32 4 qW1
+qic 11 16 58 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qWall
+uMoeNvDn4Chunk0 expWOff wStride expSOff sStride
+uMoeNvDn4Chunk1 expWOff wStride expSOff sStride
+qic4 33 48 60 16 48 qAlu1
+qic4 33 49 61 16 49 qAlu1
+qic4 33 50 17 16 50 qAlu1
+qic4 33 51 19 16 51 qAlu4
+qIadd 21 21 23
+qBar
+qic 28 QZ 21 22 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mExp get q36Pc 0 qAlu4
+for r ulong 4
+qWarpRedSum add 48 r 24 16
+end
+qic 28 QZ 11 23 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+qLit 54 2672
+qLit 55 2676
+qic 49 52 54 QZ 0 qLd
+qic 49 53 55 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qLit 54 2664
+qLit 55 2668
+qic 49 8 54 QZ 0 qLd
+qic 49 9 55 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qLit 54 2680
+qLit 55 2684
+qic 49 26 54 QZ 0 qLd
+qic 49 27 55 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 11 35 52 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qNum 30 -1.4426950408889634f32
+qNum 31 1.0f32
+qSig 35 35 30 31
+qLit 29 H
+for r ulong 4
+qLit 24 r
+qIadd 24 18 24
+qic 28 QZ 24 29 0 qCmp
+skO = qBraFwd 1
+qicImm 9 52 24 8 4 qW1
+qic 11 36 52 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic4 33 add 48 r 36 35 add 48 r qAlu4
+qicImm 9 54 24 26 4 qAlu4
+qic 12 QZ 54 add 48 r 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skO 1
+end
+end
+
+note =========================================================================
+note Mode 426: uNvfp4GemvAnyK -- Universal NVFP4 GEMV for any K % 128 == 0, any N
+note Args: x[K] (R0:1), W[N,K/8] u32 (R2:3), S[N,K/64] u32 (R4:5), C[N] (R6:7), K (32), N (36).
+note Grid: (ceil(N/8), 1, 1), Block: 256 (8 warps), SMEM: 64 (E2M1 LUT).
+note =========================================================================
+fn uNvfp4GemvAnyK to void
+qStart 4
+qParam 20 32
+qParam 21 36
+uNvfp4InitLut 0
+qic 17 10 14 QZ 5 qAlu1
+qic 18 11 14 QZ 31 qAlu4
+qMad 8 15 8 10
+qic 28 QZ 8 21 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+qic 17 12 20 QZ 3 qAlu1
+qic 17 13 20 QZ 6 qAlu1
+qic 17 22 20 QZ 7 qAlu4
+qMadReg 26 8 12 QZ
+qic 17 27 11 QZ 1 qAlu4
+qIadd 26 26 27
+qicImm 9 24 26 2 4 qAlu4
+qMadReg 26 8 13 QZ
+qic 17 27 11 QZ 4 qAlu4
+qIadd 26 26 27
+qicImm 9 28 26 4 4 qAlu4
+qMad 26 11 4 QZ
+qicImm 9 30 26 0 4 qAlu4
+qNum 48 0.0f32
+qLit 23 0
+qLit 33 1
+mLp = get q36Pc 0
+qic 57 40 30 QZ 0 qLdW1
+qic 11 34 24 QZ 0 qLd
+qic 11 35 28 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+uPickW4Half 34 11
+qic 17 37 11 QZ 2 qAlu4
+uPickNvfp4Scale 36 35 37
+uNvfp4Mac4Lane 34 36 0 48
+qicImm 9 30 33 30 512 qAlu1
+qicImm 9 24 33 24 64 qAlu1
+qicImm 9 28 33 28 8 qAlu4
+qIadd 23 23 33
+qic 28 QZ 23 22 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mLp get q36Pc 0 qAlu4
+qWarpRedSum 48 52 16
+qic 28 QZ 11 33 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+qicImm 9 16 8 6 4 qAlu4
+qic 12 QZ 16 48 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+end
+
+note =========================================================================
+note Blackwell SM121 Native Hardware NVFP4 Tensor Core (OMMA.SF.16864.F32.E2M1.E2M1.UE4M3.4X)
+note   Uses hardware F2FP.E4M3 (op 65) + F2FP.E2M1 (op 66) for FP32->NVFP4 activation quant (ACT_SHIFT=16)
+note   and OMMA.SF.16864 Tensor Core with W_nv4 (W_SHIFT=256) + 2^-12 epilogue scale!
+note =========================================================================
+fn q4OmmaCtrl rD ulong rA ulong rB ulong rSa ulong rSb ulong isFast ulong to void
+w = new ulong 4 0
+put w 0 or or 29823 shl and rD 255 16 shl and rA 255 24
+v1 = or 1879048192 and rB 255
+v1 = or v1 shl and rSa 255 8
+v1 = or v1 shl and rSb 255 20
+put w 1 v1
+put w 2 or 278016 and rD 255
+if eq isFast 1
+put w 3 qcw 8 7 7 0 0
+else
+put w 3 qcw 15 7 7 0 0
+end
+pc = get q36Pc 0
+base = mul pc 4
+for i ulong 4
+put q36Buf add base i get w i
+end
+put q36Pc 0 add pc 1
+end
+
+fn q4Nvfp4ActQuantPass to void
+note Input: R24 = x_f32 (32 lanes = 2 blocks of 16), R19 = lane, SMEM[0..1023] = engLut!
+note Output: R29 = packed 8x E2M1 u32, R27 = packed 2x UE4M3 lo16 (shifted by 16.0).
+qic 18 25 24 QZ 0x7fffffff qAlu4
+qic 60 26 25 QZ 8 qShfl
+qic 0 QZ QZ QZ 0 qW0
+qic 37 25 25 26 0 qAlu4
+qic 60 26 25 QZ 4 qShfl
+qic 0 QZ QZ QZ 0 qW0
+qic 37 25 25 26 0 qAlu4
+qic 60 26 25 QZ 2 qShfl
+qic 0 QZ QZ QZ 0 qW0
+qic 37 25 25 26 0 qAlu4
+qic 60 26 25 QZ 1 qShfl
+qic 0 QZ QZ QZ 0 qW0
+qic 37 25 25 26 0 qAlu4
+qNum 28 0.16666667f32
+qic 32 26 25 28 0 qAlu4
+qNum 28 0.001953125f32
+qic 37 26 26 28 0 qAlu4
+qNum 28 448.0f32
+qic 36 26 26 28 0 qAlu4
+qic 65 27 26 26 0 qAlu4
+qic 18 27 27 QZ 127 qAlu4
+qMad 28 27 4 QZ
+qic 49 26 28 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qic 40 26 26 QZ 0 qMufu
+qic 0 QZ QZ QZ 0 qW0
+qic 32 24 24 26 0 qAlu4
+qic 60 28 24 QZ 1 qShfl
+qic 0 QZ QZ QZ 0 qW0
+qic 66 29 28 24 0 qAlu4
+qic 18 29 29 QZ 255 qAlu4
+qic 60 30 29 QZ 2 qShfl
+qic 0 QZ QZ QZ 0 qW0
+qMad 30 30 256 29
+qicImm 8 29 30 QZ 1 qAlu4
+qic 60 30 29 QZ 4 qShfl
+qic 0 QZ QZ QZ 0 qW0
+qMad 30 30 65536 29
+qicImm 8 29 30 QZ 1 qAlu4
+qic 60 30 27 QZ 16 qShfl
+qic 0 QZ QZ QZ 0 qW0
+qMad 27 30 256 27
+end
+
+note =========================================================================
+note Mode 440: uF32ToNvfp4ActQuant -- Dynamic FP32 X[B,K] -> X_nv4[B,K/8] + Sx_nv4[B,K/64]
+note Args: X_f32 (R0:1), Lut[256] (R2:3), X_nv4 (R4:5), Sx_nv4 (R6:7), K (32).
+note Grid: (B, 1, 1), Block: 256 (8 warps), SMEM: 1024.
+note =========================================================================
+fn uF32ToNvfp4ActQuant to void
+qStart 4
+qParam 12 32
+qicImm 9 16 14 2 4 qAlu4
+qic 11 24 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qMad 17 14 4 QZ
+qic 50 QZ 17 24 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qBar
+qic 17 11 14 QZ 5 qAlu1
+qic 18 19 14 QZ 31 qAlu4
+qic 17 21 12 QZ 6 qAlu1
+qic 17 23 12 QZ 3 qAlu4
+qicImm 8 32 11 QZ 1 qAlu4
+qLit 33 1
+qLit 34 8
+mAc = get q36Pc 0
+qic 28 QZ 32 21 0 qCmp
+put q36Guard 0 1
+qic 45 QZ QZ QZ 0 qSafe
+for ps ulong 2
+qMadReg 36 15 12 QZ
+qMad 36 32 64 36
+if eq ps 1
+qLit 37 32
+qIadd 36 36 37
+end
+qIadd 36 36 19
+qicImm 9 16 36 0 4 qAlu4
+qic 11 24 16 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+q4Nvfp4ActQuantPass
+if eq ps 0
+qicImm 8 39 27 QZ 1 qAlu4
+else
+qMad 39 27 65536 39
+end
+bAw = qBssy
+qic 18 36 19 QZ 7 qAlu4
+qic 28 QZ 36 33 0 qCmp
+skAw = qBraFwd 1
+qic 17 37 19 QZ 3 qAlu4
+qMadReg 36 15 23 QZ
+qMad 36 32 8 36
+if eq ps 1
+qLit 38 4
+qIadd 36 36 38
+end
+qIadd 36 36 37
+qicImm 9 16 36 4 4 qAlu4
+qic 12 QZ 16 29 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skAw 1
+qBsync bAw
+end
+bAs = qBssy
+qic 28 QZ 19 33 0 qCmp
+skAs = qBraFwd 1
+qMadReg 36 15 21 32
+qicImm 9 16 36 6 4 qAlu4
+qic 12 QZ 16 39 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skAs 1
+qBsync bAs
+qIadd 32 32 34
+qic 46 QZ QZ QZ sub mAc get q36Pc 0 qAlu4
+end
+
+note =========================================================================
+note Mode 441: uNvfp4GemmM8Omma -- Native Blackwell OMMA.SF.16864 Tensor Core GEMM for B <= 8!
+note Args: X_nv4 (R0:1), Sx_nv4 (R2:3), W_nv4 (R4:5), S_nv4 (R6:7), Y_f32 (R8:9), K (40), N (44), B (48).
+note Grid: (ceil(N/64), 1, 1), Block: 128, SMEM: 2688, Regs: 64.
+note =========================================================================
+fn uNvM8StorePair tReg ulong accA ulong accB ulong to void
+bEt = qBssy
+qic 28 QZ tReg 19 0 qCmp
+skEt = qBraFwd 1
+qMadReg 56 tReg 32 QZ
+qIadd 57 56 15
+qicImm 9 48 57 8 4 qAlu4
+qIadd 57 56 37
+qicImm 9 50 57 8 4 qAlu4
+qic 28 QZ 15 32 0 qCmp
+put q36Guard 0 2
+qic 12 QZ 48 accA 0 qSt
+qic 28 QZ 37 32 0 qCmp
+put q36Guard 0 2
+qic 12 QZ 50 accB 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qPatch skEt 1
+qBsync bEt
+end
+
+fn uNvfp4GemmM8Omma to void
+qStart 5
+qParam 32 40
+qParam 33 44
+qParam 19 48
+qic 17 20 14 QZ 3 qAlu1
+qic 18 36 14 QZ 7 qAlu1
+qic 18 21 14 QZ 1 qAlu1
+qic 17 37 14 QZ 1 qAlu4
+qic 17 34 32 QZ 3 qAlu1
+qic 17 18 32 QZ 6 qAlu4
+qLit 38 0xffffffff
+qIadd 38 19 38
+qicImm 8 39 20 QZ 1 qAlu4
+qic 28 QZ 39 19 0 qCmp
+put q36Guard 0 1
+qicImm 8 39 38 QZ 1 qAlu4
+qMadReg 39 39 34 36
+qicImm 9 0 39 0 4 qAlu1
+qicImm 8 39 14 QZ 1 qAlu4
+qic 28 QZ 39 19 0 qCmp
+put q36Guard 0 1
+qicImm 8 39 38 QZ 1 qAlu4
+qMadReg 39 39 18 QZ
+qicImm 9 2 39 2 4 qAlu4
+qMad 38 15 64 37
+qLit 39 0xffffffff
+qIadd 39 33 39
+qic 28 QZ 38 33 0 qCmp
+put q36Guard 0 1
+qicImm 8 38 39 QZ 1 qAlu4
+qMad 40 21 4 QZ
+qMadReg 40 38 34 40
+qicImm 9 4 40 4 4 qAlu1
+qMadReg 41 38 18 QZ
+qicImm 9 6 41 6 4 qAlu4
+qLit 40 384
+qMad 10 14 16 40
+qLit 40 2432
+qMad 11 37 4 40
+qic 17 36 14 QZ 5 qAlu1
+qic 18 37 14 QZ 31 qAlu4
+qic 17 38 37 QZ 2 qAlu1
+qic 18 39 37 QZ 3 qAlu4
+qMad 37 36 16 38
+qMad 15 15 64 37
+qLit 40 384
+qMad 13 37 32 40
+qMad 13 39 4 13
+qic 18 40 39 QZ 1 qAlu4
+qMad 40 40 8 37
+qLit 41 2432
+qMad 16 40 4 41
+qMad 12 38 32 QZ
+qMad 12 39 4 12
+qLit 40 256
+qMad 22 38 4 40
+qNum 24 0.0f32
+qNum 25 0.0f32
+qNum 26 0.0f32
+qNum 27 0.0f32
+qLit 17 0
+mNvM8 = get q36Pc 0
+qic 57 48 4 QZ 0 qLd
+qLit 60 1
+qic 28 QZ 21 60 0 qCmp
+put q36Guard 0 2
+qic 11 52 6 QZ 0 qLd
+qLit 53 0
+qic 28 QZ 20 19 0 qCmp
+put q36Guard 0 2
+qic 11 53 0 QZ 0 qLd
+qLit 54 0
+qic 28 QZ 14 19 0 qCmp
+put q36Guard 0 2
+qic 11 54 2 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+qLit 60 4
+qIadd 58 10 60
+qIadd 59 58 60
+qIadd 60 59 60
+qic 50 QZ 10 48 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qic 50 QZ 58 49 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qic 50 QZ 59 50 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qic 50 QZ 60 51 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qLit 60 64
+qic 28 QZ 14 60 0 qCmp
+qMad 58 14 4 QZ
+put q36Guard 0 2
+qic 50 QZ 58 53 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qLit 60 8
+qic 28 QZ 14 60 0 qCmp
+qLit 61 256
+qMad 59 14 4 61
+put q36Guard 0 2
+qic 50 QZ 59 54 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qLit 60 1
+qic 28 QZ 21 60 0 qCmp
+put q36Guard 0 2
+qic 50 QZ 11 52 0 qSt
+qic 0 QZ QZ QZ 0 qW1
+qBar
+qLit 60 256
+qIadd 56 13 60
+qLit 60 16
+qIadd 57 13 60
+qIadd 58 56 60
+qIadd 59 12 60
+qic 49 40 13 QZ 0 qLd
+qic 49 41 56 QZ 0 qLd
+qic 49 42 57 QZ 0 qLd
+qic 49 43 58 QZ 0 qLd
+qic 49 44 16 QZ 0 qLd
+qic 49 28 12 QZ 0 qLd
+qic 49 29 59 QZ 0 qLd
+qic 49 30 22 QZ 0 qLd
+qic 0 QZ QZ QZ 0 qW0
+q4OmmaCtrl 24 40 28 44 30 0
+qBar
+qLit 60 1
+qicImm 9 0 60 0 32 qAlu1
+qicImm 9 2 60 2 4 qAlu1
+qicImm 9 4 60 4 32 qAlu1
+qicImm 9 6 60 6 4 qAlu1
+qIadd 17 17 60
+qic 28 QZ 17 18 0 qCmp
+put q36Guard 0 2
+qic 46 QZ QZ QZ sub mNvM8 get q36Pc 0 qAlu4
+note Scale accumulators by 2^-8 (compensating ACT_SHIFT=1 * W_SHIFT=256) once in epilogue!
+qNum 60 0.00390625f32
+qic 32 24 24 60 0 qAlu1
+qic 32 25 25 60 0 qAlu1
+qic 32 26 26 60 0 qAlu1
+qic 32 27 27 60 0 qAlu4
+qParam 32 44
+qic 18 35 14 QZ 3 qAlu4
+qMad 35 35 2 QZ
+qLit 60 1
+qIadd 36 35 60
+qLit 60 8
+qIadd 37 15 60
+uNvM8StorePair 35 24 26
+uNvM8StorePair 36 25 27
+end
+
+fn engNvfp4Kernel mode ulong to bool
+if eq mode 420
+uFp8ToNvfp4Quant
+ret true
+end
+if eq mode 421
+uBf16ToNvfp4Quant
+ret true
+end
+if eq mode 422
+uNvfp4Gemv4R512
+ret true
+end
+if eq mode 423
+uNvfp4GemmB8
+ret true
+end
+if eq mode 424
+uMoeNvfp4Gu4R
+ret true
+end
+if eq mode 425
+uMoeNvfp4DnAdd4R
+ret true
+end
+if eq mode 426
+uNvfp4GemvAnyK
+ret true
+end
+if eq mode 440
+uF32ToNvfp4ActQuant
+ret true
+end
+if eq mode 441
+uNvfp4GemmM8Omma
+ret true
+end
+ret false
+end
