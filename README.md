@@ -32,8 +32,8 @@ Omega 2.0 (`omc`, `v2.0.0`) is one standalone **`6.95 MiB`** MIT-licensed compil
 Works out of the box with **Claude Code, Codex, Gemini CLI, Cursor, or Antigravity (AGY)**.
 
 1. **Give your agent 1 binary + 3 docs:**
-   - **Prebuilt binary-only tarball (Path A):** Unpack `omega-compiler-2.0.1-<platform>.tar.gz` (`omc` alone runs `--gpu-doctor`, `--target sm121`/`sm103`, `--disasm sm121`, `--inspect-cubin`, inline `--mode` UNCOL, and all 34 `--build-app` apps from an empty directory).
-   - **Source checkout or `omega-seed-2.0.1.tar.gz` (Path B):** Adds the 3 reference docs right beside `omc`: [`docs/SPARK-GPU-DRIVER.md`](docs/SPARK-GPU-DRIVER.md), [`docs/PROMPT-KIT.md`](docs/PROMPT-KIT.md), and [`docs/one_layer/OMEGESE.md`](docs/one_layer/OMEGESE.md) (plus `examples/spark/` and `examples/uncol/`).
+   - **Prebuilt binary-only tarball (Path A):** Unpack `omega-compiler-2.0.2-<platform>.tar.gz` (`omc` alone runs `--gpu-doctor`, `--target sm121`/`sm103`, `--disasm sm121`, `--inspect-cubin`, inline `--mode` UNCOL, and all 34 `--build-app` apps from an empty directory).
+   - **Source checkout or `omega-seed-2.0.2.tar.gz` (Path B):** Adds the 3 reference docs right beside `omc`: [`docs/SPARK-GPU-DRIVER.md`](docs/SPARK-GPU-DRIVER.md), [`docs/PROMPT-KIT.md`](docs/PROMPT-KIT.md), and [`docs/one_layer/OMEGESE.md`](docs/one_layer/OMEGESE.md) (plus `examples/spark/` and `examples/uncol/`).
    - No IDE plugins, Python virtualenv, or CUDA SDK are required (optional `omega-mcp` is available if you already run MCP servers).
 2. **Have your agent run the 4-step self-verification loop on every change:**
    - **(i) Probe silicon safely:** `./omc --gpu-doctor` (read-only check across NVRM/GSP, VFIO/IORT, AMD `/dev/kfd`, and Intel `/dev/dri/renderD*`).
@@ -44,7 +44,7 @@ Works out of the box with **Claude Code, Codex, Gemini CLI, Cursor, or Antigravi
 
 ```text
 You have the standalone MIT Omega 2.0 compiler binary `omc`.
-Read `docs/SPARK-GPU-DRIVER.md`, `docs/PROMPT-KIT.md`, and `docs/one_layer/OMEGESE.md` (when using a source checkout or `omega-seed-2.0.1.tar.gz`).
+Read `docs/SPARK-GPU-DRIVER.md`, `docs/PROMPT-KIT.md`, and `docs/one_layer/OMEGESE.md` (when using a source checkout or `omega-seed-2.0.2.tar.gz`).
 1. Run `./omc --gpu-doctor` (read-only) to see whether a live DGX Spark GB10 GPU is attached or if you are offline on a Mac/x86 laptop.
 2. Write either a single-file Pure Seeded Omega program (`om2` + `driver spark` + `kernel ... target sm121 chip sm121` or `spark_load_sass`) OR feed `--mode cuda|c|python|rust|go|zig|js|lean` / `--lang-spec <spec.tsv>`.
 3. Compile with `OMC_DIAGNOSTICS=1 ./omc --out prog < prog.om` (pass `--target a64macos` on macOS or `--target x86linux` on x86-64 for host tools), and inspect GPU outputs with `./omc --disasm sm121 --pairs` and `./omc --inspect-cubin`.
@@ -62,10 +62,10 @@ Read `docs/SPARK-GPU-DRIVER.md`, `docs/PROMPT-KIT.md`, and `docs/one_layer/OMEGE
 
 ### Step 1: Get `omc` (prebuilt archive OR cold-build from 408 bytes in `2.80 s` / `2,800 ms`), works straight from an empty folder
 
-Two clean entry paths (remember: a fresh standalone MIT `omega-compiler` git clone contains zero tracked binaries under `seed/out/` until bootstrapped; prebuilt GitHub Release tarballs unpack `omc`, `LICENSE`, and `README.txt` inside `omega-compiler-2.0.1-<platform>/` with no `examples/` directory):
+Two clean entry paths (remember: a fresh standalone MIT `omega-compiler` git clone contains zero tracked binaries under `seed/out/` until bootstrapped; prebuilt GitHub Release tarballs unpack `omc`, `LICENSE`, and `README.txt` inside `omega-compiler-2.0.2-<platform>/` with no `examples/` directory):
 
-- **Path A (Prebuilt Release Tarball, binary-only; see [Quick Install](#quick-install-v200) below):** Unpack your platform tarball, verify `SHA256SUMS.txt`, enter `omega-compiler-2.0.1-<platform>` (or pass `--strip-components=1` to `tar`), and set `OMC="$PWD/omc"`. All binary-only steps below (Steps 2-4 and the inline Step 5 commands) run with zero repository files beside `omc`.
-- **Path B (Source Checkout / Seed Tarball, required for `examples/uncol/*` and `examples/spark/*` fixtures):** Unpack `omega-seed-2.0.1.tar.gz` (into `omega-compiler-2.0.1/`) or clone the repo, set `SOURCE_REPO="$PWD"`, run `sh seed/omega-from-seed.sh` (or `sh seed/build-hosts.sh` for all 3 hosts) to cold-bootstrap `seed0 -> hex1 -> asm2 -> om4 -> omc` bit-exact in `2.80 s` (`2,800 ms`), then pick your host binary below.
+- **Path A (Prebuilt Release Tarball, binary-only; see [Quick Install](#quick-install-v200) below):** Unpack your platform tarball, verify `SHA256SUMS.txt`, enter `omega-compiler-2.0.2-<platform>` (or pass `--strip-components=1` to `tar`), and set `OMC="$PWD/omc"`. All binary-only steps below (Steps 2-4 and the inline Step 5 commands) run with zero repository files beside `omc`.
+- **Path B (Source Checkout / Seed Tarball, required for `examples/uncol/*` and `examples/spark/*` fixtures):** Unpack `omega-seed-2.0.2.tar.gz` (into `omega-compiler-2.0.2/`) or clone the repo, set `SOURCE_REPO="$PWD"`, run `sh seed/omega-from-seed.sh` (or `sh seed/build-hosts.sh` for all 3 hosts) to cold-bootstrap `seed0 -> hex1 -> asm2 -> om4 -> omc` bit-exact in `2.80 s` (`2,800 ms`), then pick your host binary below.
 
 Reference measurements below are from monorepo `omega-mv` Commit 1 (`0ed6a73bcb7e`); the SPDX-normalized standalone MIT distribution emits its own compiler digests in `seed/out/{omc,omc-macos,omc-x86_64}.sha256`, while GitHub Release `SHA256SUMS.txt` verifies the 4 compressed `.tar.gz` release archives:
 
@@ -77,8 +77,8 @@ Reference measurements below are from monorepo `omega-mv` Commit 1 (`0ed6a73bcb7
 
 ```sh
 # Detect host target and resolve omc:
-# - Path A (prebuilt archive dir omega-compiler-2.0.1-<platform>/): uses ./omc directly (binary-only)
-# - Path B (bootstrapped source checkout / omega-seed-2.0.1): sets SOURCE_REPO="$PWD" and uses seed/out/omc*
+# - Path A (prebuilt archive dir omega-compiler-2.0.2-<platform>/): uses ./omc directly (binary-only)
+# - Path B (bootstrapped source checkout / omega-seed-2.0.2): sets SOURCE_REPO="$PWD" and uses seed/out/omc*
 case "$(uname -s):$(uname -m)" in
   Linux:aarch64) HOST_TARGET="a64linux"; DEFAULT_OMC="./seed/out/omc" ;;
   Linux:x86_64)  HOST_TARGET="x86linux"; DEFAULT_OMC="./seed/out/omc-x86_64" ;;
@@ -202,7 +202,7 @@ printf '#include <stdint.h>\nuint64_t add2(uint64_t a) { return a + 2; }\n' | ./
 printf 'def add2(a: int) -> int:\n    return a + 2\n' | ./omc --mode python --sem-id
 printf 'fn add2(a: u64) -> u64 { return a + 2; }\n' | ./omc --mode rust --sem-id
 
-# Optional (Source Checkout / Path B only: set SOURCE_REPO to your omega-compiler checkout or omega-seed-2.0.1 dir)
+# Optional (Source Checkout / Path B only: set SOURCE_REPO to your omega-compiler checkout or omega-seed-2.0.2 dir)
 if [ -n "${SOURCE_REPO:-}" ] && [ -d "$SOURCE_REPO/examples/uncol" ]; then
   cd "$SOURCE_REPO"
   "$OMC" --mode c --sem-id < examples/uncol/mix.c
@@ -218,7 +218,7 @@ fi
 Every claim is backed by fail-closed verification from the 408-byte seed through empty-directory strict checks (`76/76` `--full-seed` PASS, `47/47` strict-gate mutants killed on monorepo Commit 1 `0ed6a73bcb7e`) and live 48-SM Blackwell GB10 execution (`XID_DELTA=0`):
 
 ```sh
-# From a source checkout (Path B: set SOURCE_REPO to your omega-compiler checkout or omega-seed-2.0.1 dir):
+# From a source checkout (Path B: set SOURCE_REPO to your omega-compiler checkout or omega-seed-2.0.2 dir):
 # 1. Cold-bootstrap from 408 bytes, cross-build all 3 host binaries, and emit .sha256 sidecars
 : "${SOURCE_REPO:?set SOURCE_REPO to your omega-compiler source checkout}"
 cd "$SOURCE_REPO"
@@ -303,40 +303,40 @@ Omega 2.0 ships [`apps/omega-diffusion/`](apps/omega-diffusion/README.md) both i
 | Historical NVIDIA H200 SXM (`sm_90`, `Qwen/Qwen3.8-27B-FP8`, `47/47` SM90 Tile kernels, `2026-12-16`) | Historical cloud receipt (`droplet=630700093`, `omega-mv`) | `FULL_WORKLOAD_GPU_PASS` | `workload_kind=decode`, `payload_bytes=27520000000`, `layers=64`, `tokens=256`, `model=Qwen/Qwen3.8-27B-FP8`, `105.458 tok/s`, `EXACT` / `EXACT_256`, `12.76 s` cold start, `XID_DELTA=0` |
 | Historical AMD Instinct MI325X 256GB (`gfx942`, `/dev/kfd` HSA AQL, `Qwen/Qwen3.8-27B-FP8`, `2026-12-13`) | Historical cloud receipt (`droplet=629355445` / `629359303`, `omega-mv`) | `FULL_WORKLOAD_GPU_PASS` | `workload_kind=transformer`, `payload_bytes=28991029248`, `layers=64`, `model=Qwen/Qwen3.8-27B-FP8`, `108.426 tok/s`, `EXACT` / `EXACT_256`, `7.15 s` cold start, `1.01 MB` static ELF, `AMD_RAS_DELTA=0`, `XID_DELTA=0` |
 
-## Quick Install (`v2.0.1`)
+## Quick Install (`v2.0.2`)
 
 Pick your platform, verify the SHA-256 checksum, and put `omc` on your `PATH`.
 
 ### Linux AArch64 (NVIDIA DGX Spark, Raspberry Pi 5, ARM64 servers)
 
 ```sh
-curl -fsSLO https://github.com/drakestapleton/omega-compiler/releases/download/v2.0.1/omega-compiler-2.0.1-linux-aarch64.tar.gz
-curl -fsSLO https://github.com/drakestapleton/omega-compiler/releases/download/v2.0.1/SHA256SUMS.txt
+curl -fsSLO https://github.com/drakestapleton/omega-compiler/releases/download/v2.0.2/omega-compiler-2.0.2-linux-aarch64.tar.gz
+curl -fsSLO https://github.com/drakestapleton/omega-compiler/releases/download/v2.0.2/SHA256SUMS.txt
 sha256sum --ignore-missing -c SHA256SUMS.txt
-tar -xzf omega-compiler-2.0.1-linux-aarch64.tar.gz
-cd omega-compiler-2.0.1-linux-aarch64
+tar -xzf omega-compiler-2.0.2-linux-aarch64.tar.gz
+cd omega-compiler-2.0.2-linux-aarch64
 ./omc --gpu-doctor
 ```
 
 ### Linux x86-64 (also Windows WSL 2)
 
 ```sh
-curl -fsSLO https://github.com/drakestapleton/omega-compiler/releases/download/v2.0.1/omega-compiler-2.0.1-linux-x86_64.tar.gz
-curl -fsSLO https://github.com/drakestapleton/omega-compiler/releases/download/v2.0.1/SHA256SUMS.txt
+curl -fsSLO https://github.com/drakestapleton/omega-compiler/releases/download/v2.0.2/omega-compiler-2.0.2-linux-x86_64.tar.gz
+curl -fsSLO https://github.com/drakestapleton/omega-compiler/releases/download/v2.0.2/SHA256SUMS.txt
 sha256sum --ignore-missing -c SHA256SUMS.txt
-tar -xzf omega-compiler-2.0.1-linux-x86_64.tar.gz
-cd omega-compiler-2.0.1-linux-x86_64
+tar -xzf omega-compiler-2.0.2-linux-x86_64.tar.gz
+cd omega-compiler-2.0.2-linux-x86_64
 ./omc --gpu-doctor
 ```
 
 ### Apple Silicon macOS (arm64)
 
 ```sh
-curl -fsSLO https://github.com/drakestapleton/omega-compiler/releases/download/v2.0.1/omega-compiler-2.0.1-macos-arm64.tar.gz
-curl -fsSLO https://github.com/drakestapleton/omega-compiler/releases/download/v2.0.1/SHA256SUMS.txt
+curl -fsSLO https://github.com/drakestapleton/omega-compiler/releases/download/v2.0.2/omega-compiler-2.0.2-macos-arm64.tar.gz
+curl -fsSLO https://github.com/drakestapleton/omega-compiler/releases/download/v2.0.2/SHA256SUMS.txt
 shasum -a 256 --ignore-missing -c SHA256SUMS.txt
-tar -xzf omega-compiler-2.0.1-macos-arm64.tar.gz
-cd omega-compiler-2.0.1-macos-arm64
+tar -xzf omega-compiler-2.0.2-macos-arm64.tar.gz
+cd omega-compiler-2.0.2-macos-arm64
 ./omc --gpu-doctor
 ```
 
@@ -345,17 +345,17 @@ cd omega-compiler-2.0.1-macos-arm64
 Inspect and build from the 408-byte `seed0.hex` without cloning git:
 
 ```sh
-curl -fsSLO https://github.com/drakestapleton/omega-compiler/releases/download/v2.0.1/omega-seed-2.0.1.tar.gz
-tar -xzf omega-seed-2.0.1.tar.gz
-cd omega-compiler-2.0.1
+curl -fsSLO https://github.com/drakestapleton/omega-compiler/releases/download/v2.0.2/omega-seed-2.0.2.tar.gz
+tar -xzf omega-seed-2.0.2.tar.gz
+cd omega-compiler-2.0.2
 sh seed/omega-from-seed.sh
 ```
 
 ## Runnable Examples (`examples/spark/` & `examples/uncol/`, Source Checkout)
 
 ```sh
-# Run from an omega-compiler source checkout or unpacked omega-seed-2.0.1 directory
-# (optionally set OMC=/path/to/omega-compiler-2.0.1-<platform>/omc from a prebuilt release tarball)
+# Run from an omega-compiler source checkout or unpacked omega-seed-2.0.2 directory
+# (optionally set OMC=/path/to/omega-compiler-2.0.2-<platform>/omc from a prebuilt release tarball)
 case "$(uname -s):$(uname -m)" in
   Linux:aarch64) OMC="${OMC:-./seed/out/omc}"; HOST_TARGET="a64linux" ;;
   Linux:x86_64)  OMC="${OMC:-./seed/out/omc-x86_64}"; HOST_TARGET="x86linux" ;;
@@ -402,7 +402,7 @@ sh seed/build-hosts.sh
 | [docs/PROMPT-KIT.md](docs/PROMPT-KIT.md) | Concise coding-agent guide and idioms |
 | [drakestapleton/omega-mv](https://github.com/drakestapleton/omega-mv) | Full Sovereign Intelligence monorepo, GPU stack, proofs, and immutable evidence |
 
-Seeded from `drakestapleton/omega-mv` tag `v2.0.1` (commit `ecf1e151e14ed4029f2e64334a7349d8e22fc0c1`). Historical pin tables under `seed/challenge/expected*.txt` retain the original monorepo digests for reference. GitHub Release `SHA256SUMS.txt` provides checksums for the four compressed release archives (`omega-compiler-2.0.1-linux-aarch64.tar.gz`, `omega-compiler-2.0.1-linux-x86_64.tar.gz`, `omega-compiler-2.0.1-macos-arm64.tar.gz`, and `omega-seed-2.0.1.tar.gz`); because this standalone distribution normalizes source SPDX headers to `MIT`, the emitted MIT compiler binaries carry their own digests in `seed/out/{omc,omc-macos,omc-x86_64}.sha256` rather than the monorepo reference digests listed above.
+Seeded from `drakestapleton/omega-mv` tag `v2.0.2` (commit `cd4e8a3534784e4c8a523979d28d4eebe654f6ad`). Historical pin tables under `seed/challenge/expected*.txt` retain the original monorepo digests for reference. GitHub Release `SHA256SUMS.txt` provides checksums for the four compressed release archives (`omega-compiler-2.0.2-linux-aarch64.tar.gz`, `omega-compiler-2.0.2-linux-x86_64.tar.gz`, `omega-compiler-2.0.2-macos-arm64.tar.gz`, and `omega-seed-2.0.2.tar.gz`); because this standalone distribution normalizes source SPDX headers to `MIT`, the emitted MIT compiler binaries carry their own digests in `seed/out/{omc,omc-macos,omc-x86_64}.sha256` rather than the monorepo reference digests listed above.
 
 ## License
 
