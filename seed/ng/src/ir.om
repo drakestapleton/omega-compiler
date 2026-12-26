@@ -25,6 +25,7 @@ global i_rp ulong 1
 note counters: 0 table types, 1 struct fields, 2 globals, 3 functions, 4 blocks, 5 ops, 6 values,
 note 7 operand slots, 8 global data bytes, 15 row table parsed
 global i_n ulong 16
+global i_sem_s ulong 1
 global i_sp ulong 4
 global i_tq uint 8
 global i_tk uchar 65568
@@ -1523,11 +1524,16 @@ if ge ulong t add get i_n 0 32
 ret 0
 end
 k = get i_tk t
-if eq k 1
-ret mul ulong get i_t2 t ir_tsize get i_t1 t
+if or eq k 1 eq k 2
+es = ir_tsize get i_t1 t
+cnt = ulong get i_t2 t
+if gt es 134217728
+ret 134217729
 end
-if eq k 2
-ret mul ulong get i_t2 t ir_tsize get i_t1 t
+if and gt es 0 gt cnt div 134217728 es
+ret 134217729
+end
+ret mul cnt es
 end
 if eq k 3
 ret ulong get i_t1 t
@@ -1684,9 +1690,22 @@ end
 end
 note ---- Canonical per-function serialization for SHA-256 SEMANTIC_ID (IR.md s16) ----
 fn ir_wty_sem t uint d ulong to void
-if or lt t 32 ge d 16
+if not ir_ok
+ret
+end
+st = add get i_sem_s 0 1
+put i_sem_s 0 st
+if gt st 65536
+ir_bad 23 0
+ret
+end
+if or lt t 32 ge ulong t add get i_n 0 32
 ir_wn 0 1
 ir_wn ulong t 1
+ret
+end
+if ge d 16
+ir_bad 23 0
 ret
 end
 k = ulong get i_tk t
@@ -1774,12 +1793,18 @@ fn ir_wblk_sem b uint to void
 ir_wn ulong get i_bnp b 4
 v = get i_bp1 b
 while ne v 0 bound 65
+if not ir_ok
+ret
+end
 ir_wty_sem get i_vty v 0
 v = get i_vnx v
 end
 ir_wn ulong get i_bno b 4
 o = get i_bo1 b
 while ne o 0 bound 4194305
+if not ir_ok
+ret
+end
 ir_wop_sem o
 o = get i_onx o
 end
@@ -1787,6 +1812,7 @@ end
 note Write canonical structural image of function handle f into arena region 1 (i_out); return byte length.
 fn ir_wfn_sem f uint to ulong
 put i_on 0 0
+put i_sem_s 0 0
 for j ulong len i_semtag bound 32
 ir_wn ulong get i_semtag j 1
 end
@@ -1817,6 +1843,9 @@ ir_wn get i_fpwr f 8
 ir_wn ulong get i_fnb f 4
 b = get i_fb1 f
 while ne b 0 bound 1048577
+if not ir_ok
+ret 0
+end
 ir_wblk_sem b
 b = get i_bnx b
 end
@@ -2039,7 +2068,10 @@ end
 end
 fn ir_rglb to void
 ofs = get i_rd 0
-t = uint ir_rn 4
+t = ir_rtref ir_rn 4 add get i_n 0 32 ofs
+if not ir_ok
+ret
+end
 c = ir_rn 1
 if gt c 2
 ir_bad 13 ofs
@@ -2059,7 +2091,12 @@ ret
 end
 s = ir_tsize t
 p = get i_rd 0
-if gt add p s get i_rd 1
+if gt s 134217728
+ir_bad 23 p
+put i_rd 0 get i_rd 1
+ret
+end
+if gt s sub get i_rd 1 p
 ir_bad 12 p
 put i_rd 0 get i_rd 1
 ret
@@ -2146,13 +2183,13 @@ end
 put i_rd 4 ulong get i_ftk f
 put i_rd 5 add get i_n 4 1
 for j ulong np bound 64
-pt = ir_rn 4
+pt = ulong ir_rtref ir_rn 4 add get i_n 0 32 ofs
 if and bk ne pt 5
 ir_bad 13 ofs
 end
 v = ir_fpar f uint pt
 end
-rs = ir_rn 4
+rs = ulong ir_rtref ir_rn 4 add get i_n 0 32 ofs
 if and bk ne rs 5
 ir_bad 13 ofs
 end
@@ -2197,7 +2234,10 @@ ir_bad 23 pa
 ret
 end
 for j ulong np bound 64
-t = uint ir_rn 4
+t = ir_rtref ir_rn 4 add get i_n 0 32 pa
+if not ir_ok
+ret
+end
 if and eq j 0 gt get i_fnb f 1
 put i_vty get i_bp1 b t
 else
@@ -2232,7 +2272,10 @@ if eq get i_rok op 0
 ir_bad 15 ofs
 ret
 end
-ty = uint ir_rn 4
+ty = ir_rtref ir_rn 4 add get i_n 0 32 ofs
+if not ir_ok
+ret
+end
 im = ulong 0
 if eq get i_rim op 1
 im = ir_rn 8

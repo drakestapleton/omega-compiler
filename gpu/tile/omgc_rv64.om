@@ -3,10 +3,12 @@ note Copyright (c) 2026 Drake Stapleton <drake@aienos.com>
 note RV64IM linker for fixed arrays. s1 holds the zeroed arena base, outside
 note all call frames. Both simulated boards use s2/s3 for an input source
 note and its remaining byte budget. Only QEMU virt offers serial input.
+note s4 holds the lowest live local frame offset, relative to s1.
 note The scalar backend uses s0, argument and temporary registers.
 const OGV_S1 ulong 9
 const OGV_S2 ulong 18
 const OGV_S3 ulong 19
+const OGV_S4 ulong 20
 const OGV_A1 ulong 11
 const OGV_A2 ulong 12
 const OGV_VIRT_BASE ulong 0x80000000
@@ -25,7 +27,9 @@ text ogv_hex "0123456789abcdef"
 text ogv_at "@000ffff8\n"
 global ogv_data uchar *
 global ogv_data_len ulong 1
-global ogv_reg_ref ulong 64
+note One provenance tag per source vreg, matching ir_newreg. The 64-entry
+note limit is for array descriptors, independent of the number of scalars.
+global ogv_reg_ref ulong 256
 
 fn ogv_is_rtl to bool
   ret eq get ogv_state 0 3
@@ -87,10 +91,18 @@ fn ogv_start to void
     end
   end
   v_bytes = get ogv_state 6
-  if ne v_bytes 0
-    rv_li RV_R_T0 v_bytes
+  v_reserve = v_bytes
+  if ne get ogv_local_bytes 0 0
+    v_reserve = OGV_ARENA
+    rv_li OGV_S4 v_reserve
+  end
+  if ne v_reserve 0
+    rv_li RV_R_T0 v_reserve
     rv_emit rv_enc_r 32 RV_R_T0 RV_R_SP 0 RV_R_SP 0x33
     rv_emit rv_enc_i 0 RV_R_SP 0 OGV_S1 0x13
+  end
+  if ne v_bytes 0
+    rv_li RV_R_T0 v_bytes
     rv_emit rv_enc_i 0 OGV_S1 0 RV_R_T1 0x13
     v_loop = get rv_st 7
     rv_emit rv_enc_s 0 RV_R_ZERO RV_R_T1 3 0x23
@@ -166,8 +178,37 @@ fn ogv_board_io v_read bool to void
   rv_emit_jal_to RV_R_ZERO v_loop
 end
 
+note Give each invocation its own local arrays. Only functions declaring
+note storage need this entry. The scalar body still saves its own ra and s0.
+fn ogv_frame_entry v_f ulong v_internal ulong to void
+  v_size = get ogv_frame_bytes sub v_f v_internal
+  if eq v_size 0
+    ret
+  end
+  v_body = get rv_faddr v_f
+  put rv_faddr v_f get rv_st 7
+  note Check space before subtracting to prevent wrap or a global overlap.
+  rv_li RV_R_T0 add get ogv_state 6 v_size
+  rv_emit rv_enc_b 8 RV_R_T0 OGV_S4 7
+  rv_emit_trap 3
+  rv_li RV_R_T0 v_size
+  rv_emit rv_enc_r 32 RV_R_T0 OGV_S4 0 OGV_S4 0x33
+  rv_emit_sp_sub 16
+  rv_emit rv_enc_s 0 RV_R_RA RV_R_SP 3 0x23
+  rv_emit_jal_to RV_R_RA v_body
+  rv_emit rv_enc_i 0 RV_R_SP 3 RV_R_RA 0x03
+  rv_emit_sp_add 16
+  rv_li RV_R_T0 v_size
+  rv_emit rv_enc_r 0 RV_R_T0 OGV_S4 0 OGV_S4 0x33
+  rv_emit rv_enc_i 0 RV_R_RA 0 RV_R_ZERO 0x67
+end
+
 fn ogv_local_array v_g ulong to void
+  note Encode a byte offset and a one-based descriptor in the low seven bits.
   rv_li RV_R_T0 get ogv_base v_g
+  rv_emit rv_enc_r 0 OGV_S4 RV_R_T0 0 RV_R_T0 0x33
+  rv_emit rv_enc_i 7 RV_R_T0 1 RV_R_A0 0x13
+  rv_emit rv_enc_i add v_g 1 RV_R_A0 0 RV_R_A0 0x13
   rv_emit rv_enc_r 0 OGV_S1 RV_R_T0 0 RV_R_T0 0x33
   rv_li RV_R_T1 get ogv_count v_g
   v_loop = get rv_st 7
@@ -176,16 +217,29 @@ fn ogv_local_array v_g ulong to void
   rv_emit rv_enc_i sub ulong 0 1 RV_R_T1 0 RV_R_T1 0x13
   rv_emit rv_enc_b 8 RV_R_ZERO RV_R_T1 0
   rv_emit_jal_to RV_R_ZERO v_loop
-  rv_li RV_R_A0 add v_g 1
   rv_emit rv_enc_i 0 RV_R_RA 0 RV_R_ZERO 0x67
 end
 
 fn ogv_reference v_g ulong v_store bool to void
-  note A reference is an arena slot number, never a raw address. Resolve only
-  note declared local arrays of matching shape. Reject globals and bad ids.
+  note Require a declared shape, an aligned extent in the live part of the
+  note local arena and a valid element index. A caller's frame stays live.
   v_n = get ogv_count v_g
+  if gt v_n div OGV_ARENA 8
+    rv_emit_trap 3
+    ret
+  end
   rv_li RV_R_T0 v_n
   rv_emit rv_enc_b 8 RV_R_T0 OGV_A1 6
+  rv_emit_trap 3
+  rv_emit rv_enc_i 7 RV_R_A0 5 RV_R_T1 0x13
+  rv_emit rv_enc_i 127 RV_R_A0 7 RV_R_A0 0x13
+  rv_emit rv_enc_i 15 RV_R_T1 7 RV_R_T0 0x13
+  rv_emit rv_enc_b 8 RV_R_ZERO RV_R_T0 0
+  rv_emit_trap 3
+  rv_emit rv_enc_b 8 OGV_S4 RV_R_T1 7
+  rv_emit_trap 3
+  rv_li RV_R_T0 sub OGV_ARENA mul v_n 8
+  rv_emit rv_enc_b 8 RV_R_T1 RV_R_T0 7
   rv_emit_trap 3
   rv_emit rv_enc_i 3 OGV_A1 1 OGV_A1 0x13
   for v_k ulong get ogv_state 5 bound 64
@@ -194,8 +248,7 @@ fn ogv_reference v_g ulong v_store bool to void
       rv_li RV_R_T0 add v_k 1
       v_skip = get rv_st 7
       rv_emit 0
-      rv_li RV_R_T0 get ogv_base v_k
-      rv_emit rv_enc_r 0 OGV_S1 RV_R_T0 0 RV_R_T0 0x33
+      rv_emit rv_enc_r 0 OGV_S1 RV_R_T1 0 RV_R_T0 0x33
       rv_emit rv_enc_r 0 OGV_A1 RV_R_T0 0 RV_R_T0 0x33
       if v_store
         rv_emit rv_enc_s 0 OGV_A2 RV_R_T0 3 0x23
@@ -212,10 +265,17 @@ end
 
 note Share one load and one store function for every ulong array. The
 note table of branches has no caller-provided addresses or lengths.
-fn ogv_words v_op ulong to void
+fn ogv_words v_op ulong v_ft ulong to void
+  note Floating registers travel as bits. LWU avoids sign extension of f32.
+  v_sh = ulong 3
+  v_load = ulong 3
+  if eq v_ft 13
+    v_sh = 2
+    v_load = 6
+  end
   for v_k ulong get ogv_state 5 bound 64
     v_storage = get ogv_storage v_k
-    if and eq v_storage 0 eq get ogv_width v_k 8
+    if and and eq v_storage 0 gt get ogv_width v_k 1 eq get ogv_float_ty v_k v_ft
       rv_li RV_R_T0 v_k
       v_skip = get rv_st 7
       rv_emit 0
@@ -224,12 +284,12 @@ fn ogv_words v_op ulong to void
       rv_emit_trap 3
       rv_li RV_R_T0 get ogv_base v_k
       rv_emit rv_enc_r 0 OGV_S1 RV_R_T0 0 RV_R_T0 0x33
-      rv_emit rv_enc_i 3 OGV_A1 1 OGV_A1 0x13
+      rv_emit rv_enc_i v_sh OGV_A1 1 OGV_A1 0x13
       rv_emit rv_enc_r 0 OGV_A1 RV_R_T0 0 RV_R_T0 0x33
       if eq v_op 0
-        rv_emit rv_enc_i 0 RV_R_T0 3 RV_R_A0 0x03
+        rv_emit rv_enc_i 0 RV_R_T0 v_load RV_R_A0 0x03
       else
-        rv_emit rv_enc_s 0 OGV_A2 RV_R_T0 3 0x23
+        rv_emit rv_enc_s 0 OGV_A2 RV_R_T0 v_sh 0x23
       end
       rv_emit rv_enc_i 0 RV_R_RA 0 RV_R_ZERO 0x67
       v_delta = mul sub get rv_st 7 v_skip 4
@@ -242,7 +302,7 @@ end
 fn ogv_memory v_j ulong to void
   v_g = get ogv_array v_j
   v_op = get ogv_kind v_j
-  v_word = eq get ogv_width v_g 8
+  v_word = gt get ogv_width v_g 1
   put rv_faddr v_j get rv_st 7
   if eq v_op 4
     ogv_local_array v_g
@@ -253,7 +313,7 @@ fn ogv_memory v_j ulong to void
     ret
   end
   if v_word
-    ogv_words v_op
+    ogv_words v_op get ogv_float_ty v_g
     ret
   end
   rv_li RV_R_T0 get ogv_count v_g
@@ -342,10 +402,10 @@ end
 
 fn ogv_check_refs v_f ulong v_internal ulong to void
   v_regs = get rv_st 3
-  if gt v_regs 64
+  if gt v_regs len ogv_reg_ref
     ogv_fail
   end
-  for v_r ulong v_regs bound 64
+  for v_r ulong v_regs bound 256
     put ogv_reg_ref v_r 0
   end
   for v_p ulong get rv_st 2 bound 6
@@ -379,7 +439,7 @@ fn ogv_check_refs v_f ulong v_internal ulong to void
         end
       end
     end
-    if or le v_op 6 eq v_op 11
+    if or eq v_op RV_OP_FMA or eq v_op 32 or le v_op 6 eq v_op 11
       v_d = get rv_dest v_j
       if ne v_d 65535
         if ne get ogv_reg_ref v_d 0
@@ -387,7 +447,7 @@ fn ogv_check_refs v_f ulong v_internal ulong to void
         end
       end
     end
-    if or and ge v_op 2 le v_op 6 or eq v_op 14 eq v_op 15
+    if or eq v_op RV_OP_FMA or eq v_op 32 or and ge v_op 2 le v_op 6 or eq v_op 14 eq v_op 15
       v_a = get rv_arg0 v_j
       if ne v_a 65535
         if ne get ogv_reg_ref v_a 0
@@ -395,8 +455,13 @@ fn ogv_check_refs v_f ulong v_internal ulong to void
         end
       end
     end
-    if or eq v_op 3 eq v_op 5
+    if or eq v_op RV_OP_FMA or eq v_op 3 eq v_op 5
       if ne get ogv_reg_ref get rv_arg1 v_j 0
+        ogv_fail
+      end
+    end
+    if eq v_op RV_OP_FMA
+      if ne get ogv_reg_ref get rv_immed v_j 0
         ogv_fail
       end
     end
@@ -404,6 +469,10 @@ fn ogv_check_refs v_f ulong v_internal ulong to void
 end
 
 fn ogv_link to void
+  note No board or RTL image may depend on Linux floating register state.
+  if and ne get ogv_state 0 1 ne get rv_st 14 1
+    ogv_fail
+  end
   v_main = get rv_st 9
   if not rv_is_main_fn v_main
     ogv_fail
@@ -421,6 +490,8 @@ fn ogv_link to void
   end
   note Re-emit validated functions with the private ABI. No binary rewriting.
   put rv_st 7 0
+  note The stock call sites belong to the discarded layout. Collect new ones.
+  put rv_st 13 0
   rv_emit 0
   v_exit = get rv_st 7
   ogv_exit
@@ -445,6 +516,7 @@ fn ogv_link to void
       rv_emit_fn v_f
       if eq get rv_last_err 0 0
         ogv_check_refs v_f v_n
+        ogv_frame_entry v_f v_n
       end
     end
     if ne get rv_last_err 0 0
@@ -452,6 +524,10 @@ fn ogv_link to void
     end
   end
   rv_patch_jal v_call RV_R_RA get rv_faddr v_main
+  if ne get rv_last_err 0 0
+    ogv_fail
+  end
+  rv_patch_calls
   if ne get rv_last_err 0 0
     ogv_fail
   end
@@ -521,45 +597,6 @@ fn ogv_rom to void
       exit 3
     end
     v_p = add v_p ulong v_w
-  end
-  exit 0
-end
-
-fn ogv_emit v_region ulong v_p ulong v_end ulong to void
-  v_n = sub v_end v_p
-  if gt v_n RV_MAX_INPUT
-    ogv_fail
-  end
-  rv_ens_in add v_n 1
-  put rv_in_len 0 v_n
-  v_pos = ulong 0
-  while lt v_pos v_n bound 64
-    v_c = sub v_n v_pos
-    if gt v_c 65536
-      v_c = 65536
-    end
-    a_stage get a_rb v_region add v_p v_pos v_c
-    for v_k ulong v_c bound 65536
-      put rv_in add v_pos v_k get a_wb v_k
-    end
-    v_pos = add v_pos v_c
-  end
-  v_rc = rv_run_bounded 128
-  if ne v_rc 0
-    exit int v_rc
-  end
-  ogv_link
-  if ogv_is_rtl
-    ogv_rom
-  end
-  v_out = get rv_out_len 0
-  v_off = ulong 0
-  while lt v_off v_out bound 1048576
-    v_w = write 1 rv_out v_off sub v_out v_off
-    if le v_w 0
-      exit 3
-    end
-    v_off = add v_off ulong v_w
   end
   exit 0
 end

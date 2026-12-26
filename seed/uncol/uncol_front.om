@@ -197,6 +197,9 @@ const UF_N_TMP ulong 10
 const UF_N_ICONST ulong 11
 const UF_N_CHAIN ulong 12
 const UF_N_BIGINT ulong 13
+const UF_N_PY_PENDING_SHL ulong 14
+const UF_N_POW_BASE_SIGN ulong 15
+global uf_py_pending ulong 1
 
 note Expression operator IDs
 const UF_OP_ADD ulong 1
@@ -243,6 +246,10 @@ const UF_OP_HI64D ulong 41
 const UF_OP_HI64R ulong 42
 const UF_OP_HI32N ulong 43
 const UF_OP_HI64N ulong 44
+const UF_OP_GSHL32 ulong 45
+const UF_OP_GSHR32 ulong 46
+const UF_OP_GSHL64 ulong 47
+const UF_OP_GSHR64 ulong 48
 const UF_RFL_TAG_VAR ulong 1048576
 const UF_RFL_UNKNOWN ulong 2097152
 const UF_OP_LPAREN ulong 100
@@ -250,6 +257,36 @@ const UF_OP_CALL ulong 101
 const UF_OP_CAST ulong 102
 const UF_OP_INDEX ulong 103
 const UF_OP_LEANCALL ulong 104
+note Keep 45 through 48 available for the Go shift operators.
+const UF_OP_PY_ROUNDTRIP ulong 49
+const UF_OP_GSHL8 ulong 50
+const UF_OP_GSHR8 ulong 51
+const UF_OP_GSHL16 ulong 52
+const UF_OP_GSHR16 ulong 53
+const UF_OP_GL32S ulong 54
+const UF_OP_GR32S ulong 55
+const UF_OP_GL64S ulong 56
+const UF_OP_GR64S ulong 57
+const UF_OP_GL8S ulong 58
+const UF_OP_GR8S ulong 59
+const UF_OP_GL16S ulong 60
+const UF_OP_GR16S ulong 61
+const UF_OP_GI32D ulong 62
+const UF_OP_GI32R ulong 63
+const UF_OP_GI64D ulong 64
+const UF_OP_GI64R ulong 65
+const UF_OP_GI8A ulong 66
+const UF_OP_GI8S ulong 67
+const UF_OP_GI8M ulong 68
+const UF_OP_GI8D ulong 69
+const UF_OP_GI8R ulong 70
+const UF_OP_GI8N ulong 71
+const UF_OP_GI16A ulong 72
+const UF_OP_GI16S ulong 73
+const UF_OP_GI16M ulong 74
+const UF_OP_GI16D ulong 75
+const UF_OP_GI16R ulong 76
+const UF_OP_GI16N ulong 77
 
 note Block frame kinds
 const UF_BLK_FN ulong 1
@@ -360,6 +397,7 @@ global uf_blk_sop uchar 128
 global uf_blk_snode uint 128
 global uf_blk_elif uchar 128
 global uf_blk_cid uint 128
+global uf_blk_inclusive_end uint 128
 global uf_blk_term uchar 128
 global uf_blk_allterm uchar 128
 global uf_blk_cwrap uint 128
@@ -381,6 +419,9 @@ global uf_var_mut uchar 256
 global uf_var_active uchar 256
 global uf_var_shadow uint 256
 global uf_cur_scope ulong 1
+note JS TDZ: token positions distinguish sibling blocks at equal depth.
+global uf_js_start ulong 256
+global uf_js_use ulong 256
 global uf_blk_vslot uint 128
 
 note Active target name hook populated by uni_uncol.om and rich diagnostic state
@@ -405,6 +446,7 @@ global uf_bi_tmp ulong 16
 
 note Top-level function signature table (name tok + ret type + arity + 6 param types)
 global uf_fnt_tok uint 256
+global uf_fnt_shadow uint 256
 global uf_fnt_ret uchar 256
 global uf_fnt_ar uchar 256
 global uf_fnt_pty uchar 1536
@@ -464,10 +506,16 @@ global uf_nat_fn_ret ulong 1
 global uf_last_nat ulong 1
 global uf_var_fw uchar 256
 global uf_fnt_rfw uchar 256
+note Identifies a complete, side-effect-free Int x Nat -> Int power definition.
+global uf_fnt_pow uchar 256
+global uf_lean_def_name ulong 1
 global uf_fw_fn_ret ulong 1
 global uf_last_fw ulong 1
 global uf_var_lmut uchar 256
+global uf_var_bi uint 256
 global uf_lean_hlp ulong 1
+global uf_go_shifts ulong 1
+global uf_go_wrap ulong 1
 global uf_thm_tok uint 256
 global uf_thm_cnt ulong 1
 
@@ -511,6 +559,8 @@ text uf_s_f64 "f64"
 text uf_s_void "void"
 text uf_s_main "main"
 text uf_s_uv "u_v"
+text uf_s_gof "u_gof"
+text uf_go_om_types "|byte|bool|uint|int|"
 text uf_s_ops "add|sub|mul|div|rem|and|or|xor|shl|shr|eq|ne|lt|le|gt|ge|and|or|neg|not|not|"
 
 note Spec enum literals
@@ -636,6 +686,9 @@ text uf_ty_c_i16 "|int16_t|"
 text uf_ty_c_bool "|bool|_Bool|"
 text uf_ty_c_f32 "|float|"
 text uf_ty_c_f64 "|double|"
+text uf_ty_go_rune "rune"
+text uf_ty_go_byte "byte"
+text uf_ty_go_uptr "uintptr"
 
 note Strictly refused unsupported keywords across all languages
 text uf_ban_all "|malloc|calloc|realloc|free|sizeof|goto|asm|__asm__|volatile|class|template|namespace|delete|throw|try|catch|except|finally|raise|yield|async|await|import|from|lambda|eval|exec|with|unsafe|struct|union|enum|trait|impl|macro_rules|extern|interface|chan|defer|errdefer|comptime|suspend|resume|require|this|super|typeof|instanceof|prototype|__shared__|cudaMalloc|cudaFree|cudaMemcpy|sorry|axiom|native_decide|partial|IO|admit|opaque|noncomputable|implemented_by|inductive|structure|instance|macro|syntax|elab|println|printf|open|__import__|global|nonlocal|del|switch|fallthrough|select|map|dyn|box|ref|move|mod|use|where|"
@@ -688,6 +741,10 @@ text uf_e_sc "; "
 
 note Specific fail-closed diagnostic detail strings
 text uf_ed_dup_decl "duplicate declaration in same scope"
+text uf_ed_zig_shadow "declaration shadows an active binding"
+text uf_ed_bool_op "invalid boolean operands for binary operator"
+text uf_ed_semi "expected semicolon after C statement"
+text uf_ed_unknown_var "unknown identifier"
 text uf_ed_const_asg "reassignment to immutable/const binding"
 text uf_ed_uninit_const "uninitialized const declaration"
 text uf_ed_uninit_js "uninitialized JS binding (undefined)"
@@ -697,9 +754,13 @@ text uf_ed_bad_spec "invalid or conflicting C type specifier"
 text uf_ed_bad_td "unsupported non-scalar typedef"
 text uf_ed_js_bigint "unsupported JS BigInt"
 text uf_ed_js_var "unsupported JS var hoisting"
+text uf_ed_js_tdz "JS binding used before initialization"
 text uf_ed_js_undef "unsupported JS null/undefined"
 text uf_ed_js_btype "JS variable cannot mix Boolean and Number types"
 text uf_ed_py_negsh "negative Python shift count"
+text uf_ed_py_zero "Python integer division or modulo by zero"
+text uf_h_py_roundtrip "fn u_prtshift a long s long to long\nif lt s 0\nret u_pshr a s\nend\nret a\nend\n"
+text uf_fn_prtshift "u_prtshift"
 text uf_ed_py_ovf "Python integer exceeds 64-bit range"
 text uf_ed_py_shl "unbounded Python left shift (arbitrary-precision result)"
 text uf_ed_py_not "invalid Python not operand position"
@@ -720,7 +781,7 @@ text uf_h_py_shr "fn u_pshr a long s long to long\nif lt s 0\ntrap 7\nend\nif ge
 text uf_h_js_u32 "fn u_ju32 x f64 to uint\nif or ne x x eq x 0.0f64\nret 0\nend\nax = x\nif lt ax 0.0f64\nax = neg ax\nend\ninf = div 1.0f64 0.0f64\nif ge ax inf\nret 0\nend\nif ge ax f64 long 4611686018427387904\nq = div x 4294967296.0f64\naq = q\nif lt aq 0.0f64\naq = neg aq\nend\nif ge aq f64 long 4503599627370496\nret 0\nend\nr = sub x mul f64 long q 4294967296.0f64\nret uint and long r 4294967295\nend\nret uint and long x 4294967295\nend\nfn u_ji32 x f64 to int\nu = u_ju32 x\nret int sub long u shl long shr u 31 32\nend\n"
 text uf_h_js_sh "fn u_jshl a f64 b f64 to f64\nu = shl u_ju32 a and u_ju32 b 31\nret f64 int sub long u shl long shr u 31 32\nend\nfn u_jshr a f64 b f64 to f64\nret f64 shr u_ji32 a int and u_ju32 b 31\nend\nfn u_jushr a f64 b f64 to f64\nret f64 shr u_ju32 a and u_ju32 b 31\nend\n"
 text uf_h_js_bit "fn u_jand a f64 b f64 to f64\nret f64 and u_ji32 a u_ji32 b\nend\nfn u_jor a f64 b f64 to f64\nret f64 or u_ji32 a u_ji32 b\nend\nfn u_jxor a f64 b f64 to f64\nret f64 xor u_ji32 a u_ji32 b\nend\nfn u_jbnot a f64 to f64\nret f64 not u_ji32 a\nend\n"
-text uf_h_js_rem "fn u_jrem a f64 b f64 to f64\ninf = div 1.0f64 0.0f64\nif or ne a a or ne b b eq b 0.0f64\nret div 0.0f64 0.0f64\nend\naa = a\nif lt aa 0.0f64\naa = neg aa\nend\nif ge aa inf\nret div 0.0f64 0.0f64\nend\nab = b\nif lt ab 0.0f64\nab = neg ab\nend\nif ge ab inf\nret a\nend\nq = div a b\naq = q\nif lt aq 0.0f64\naq = neg aq\nend\nif lt aq f64 long 4503599627370496\nr = sub a mul f64 long q b\nif and eq r 0.0f64 lt a 0.0f64\nret neg 0.0f64\nend\nret r\nend\nret mul a 0.0f64\nend\n"
+text uf_h_js_rem "fn u_jrem a f64 b f64 to f64\nsa = bitcast ulong a\nsb = bitcast ulong b\nsg = and sa 9223372036854775808\nma = and sa 9223372036854775807\nmb = and sb 9223372036854775807\nif or gt ma 9218868437227405312 or gt mb 9218868437227405312 eq mb 0\nret div 0.0f64 0.0f64\nend\nif eq ma 9218868437227405312\nret div 0.0f64 0.0f64\nend\nif eq mb 9218868437227405312\nret a\nend\nif or eq ma 0 lt ma mb\nret a\nend\nif eq ma mb\nret bitcast f64 sg\nend\nea = long shr ma 52\nfa = and ma 4503599627370495\nif ne ea 0\nfa = or fa 4503599627370496\nelse\nea = long 1\nwhile lt fa 4503599627370496 bound 64\nfa = shl fa 1\nea = sub ea 1\nend\nend\neb = long shr mb 52\nfb = and mb 4503599627370495\nif ne eb 0\nfb = or fb 4503599627370496\nelse\neb = long 1\nwhile lt fb 4503599627370496 bound 64\nfb = shl fb 1\neb = sub eb 1\nend\nend\nwhile gt ea eb bound 2200\nif ge fa fb\nfa = sub fa fb\nend\nfa = shl fa 1\nea = sub ea 1\nend\nif ge fa fb\nfa = sub fa fb\nend\nif eq fa 0\nret bitcast f64 sg\nend\nwhile lt fa 4503599627370496 bound 64\nfa = shl fa 1\neb = sub eb 1\nend\nif gt eb 0\nret bitcast f64 or sg or shl ulong eb 52 and fa 4503599627370495\nend\nsh = sub long 1 eb\nif ge sh 64\nret bitcast f64 sg\nend\nret bitcast f64 or sg shr fa ulong sh\nend\n"
 text uf_h_js_bool "fn u_jbool x f64 to bool\nret and eq x x ne x 0.0f64\nend\n"
 text uf_h_js_b2n "fn u_jb2f b bool to f64\nif b\nret 1.0f64\nend\nret 0.0f64\nend\nfn u_jb2i b bool to int\nif b\nret 1\nend\nret 0\nend\n"
 text uf_fn_pfdiv "u_pfdiv"
@@ -783,11 +844,54 @@ text uf_s_ln_ifgt0 "if gt "
 text uf_s_ln_hi32 "fn u_hi32m x int to uint\nret uint and long x 4294967295\nend\nfn u_hi32u x uint to int\nret int sub long x shl long shr x 31 32\nend\nfn u_hi32a a int b int to int\nret u_hi32u add u_hi32m a u_hi32m b\nend\nfn u_hi32s a int b int to int\nret u_hi32u sub u_hi32m a u_hi32m b\nend\nfn u_hi32m2 a int b int to int\nret u_hi32u mul u_hi32m a u_hi32m b\nend\nfn u_hi32n a int to int\nret u_hi32u sub uint 0 u_hi32m a\nend\nfn u_hi32d a int b int to int\nif eq b 0\nret 0\nend\nif and eq a -2147483648 eq b -1\nret a\nend\nret div a b\nend\nfn u_hi32r a int b int to int\nif eq b 0\nret a\nend\nif and eq a -2147483648 eq b -1\nret 0\nend\nret rem a b\nend\n"
 text uf_s_ln_hi64 "fn u_hi64m x long to ulong\nret or ulong and x 9223372036854775807 shl ulong neg shr x 63 63\nend\nfn u_hi64u x ulong to long\nret add long and x 9223372036854775807 mul long shr x 63 sub neg long 9223372036854775807 1\nend\nfn u_hi64a a long b long to long\nret u_hi64u add u_hi64m a u_hi64m b\nend\nfn u_hi64s a long b long to long\nret u_hi64u sub u_hi64m a u_hi64m b\nend\nfn u_hi64m2 a long b long to long\nret u_hi64u mul u_hi64m a u_hi64m b\nend\nfn u_hi64n a long to long\nret u_hi64u sub ulong 0 u_hi64m a\nend\nfn u_hi64d a long b long to long\nif eq b 0\nret 0\nend\nif and eq a -9223372036854775808 eq b -1\nret a\nend\nret div a b\nend\nfn u_hi64r a long b long to long\nif eq b 0\nret a\nend\nif and eq a -9223372036854775808 eq b -1\nret 0\nend\nret rem a b\nend\n"
 text uf_s_ln_h32a "u_hi32a"
+text uf_gshl32 "u_gshl32"
+text uf_gshr32 "u_gshr32"
+text uf_gshl64 "u_gshl64"
+text uf_gshr64 "u_gshr64"
+text uf_go_sh32 "fn u_gshl32 x uint n ulong to uint\nif ge n 32\nret 0\nend\nret shl x uint n\nend\nfn u_gshr32 x uint n ulong to uint\nif ge n 32\nret 0\nend\nret shr x uint n\nend\n"
+text uf_go_sh64 "fn u_gshl64 x ulong n ulong to ulong\nif ge n 64\nret 0\nend\nret shl x n\nend\nfn u_gshr64 x ulong n ulong to ulong\nif ge n 64\nret 0\nend\nret shr x n\nend\n"
+text uf_gshl8 "u_gshl8"
+text uf_gshr8 "u_gshr8"
+text uf_gshl16 "u_gshl16"
+text uf_gshr16 "u_gshr16"
+text uf_gl32s "u_gl32s"
+text uf_gr32s "u_gr32s"
+text uf_gl64s "u_gl64s"
+text uf_gr64s "u_gr64s"
+text uf_gl8s "u_gl8s"
+text uf_gr8s "u_gr8s"
+text uf_gl16s "u_gl16s"
+text uf_gr16s "u_gr16s"
+text uf_go_sh8 "fn u_gshl8 x uchar n ulong to uchar\nif ge n 8\nret 0\nend\nret uchar and shl uint x uint n 255\nend\nfn u_gshr8 x uchar n ulong to uchar\nif ge n 8\nret 0\nend\nret uchar shr uint x uint n\nend\n"
+text uf_go_sh16 "fn u_gshl16 x ushort n ulong to ushort\nif ge n 16\nret 0\nend\nret ushort and shl uint x uint n 65535\nend\nfn u_gshr16 x ushort n ulong to ushort\nif ge n 16\nret 0\nend\nret ushort shr uint x uint n\nend\n"
+text uf_go_sh32s "fn u_gl32s x int n ulong to int\nif ge n 32\nret 0\nend\nu = shl uint and long x 4294967295 uint n\nret int sub long u shl long shr u 31 32\nend\nfn u_gr32s x int n ulong to int\nif ge n 32\nif lt x 0\nret sub int 0 1\nend\nret 0\nend\nret shr x int n\nend\n"
+text uf_go_sh64s "fn u_gl64s x long n ulong to long\nif ge n 64\nret 0\nend\nux = or ulong and x 9223372036854775807 shl ulong neg shr x 63 63\nu = shl ux n\nret add long and u 9223372036854775807 mul long shr u 63 sub neg long 9223372036854775807 1\nend\nfn u_gr64s x long n ulong to long\nif ge n 64\nif lt x 0\nret sub long 0 1\nend\nret 0\nend\nret shr x long n\nend\n"
+text uf_go_sh8s "fn u_gl8s x byte n ulong to byte\nif ge n 8\nret 0\nend\nu = and shl uint and long x 255 uint n 255\nif ge u 128\nret byte sub int u 256\nend\nret byte u\nend\nfn u_gr8s x byte n ulong to byte\nif ge n 8\nif lt x 0\nret byte sub int 0 1\nend\nret 0\nend\nret byte shr int x int n\nend\n"
+text uf_go_sh16s "fn u_gl16s x short n ulong to short\nif ge n 16\nret 0\nend\nu = and shl uint and long x 65535 uint n 65535\nif ge u 32768\nret short sub int u 65536\nend\nret short u\nend\nfn u_gr16s x short n ulong to short\nif ge n 16\nif lt x 0\nret short sub int 0 1\nend\nret 0\nend\nret short shr int x int n\nend\n"
 text uf_s_ln_h32s "u_hi32s"
 text uf_s_ln_h32m "u_hi32m2"
 text uf_s_ln_h32d "u_hi32d"
 text uf_s_ln_h32r "u_hi32r"
 text uf_s_ln_h32n "u_hi32n"
+text uf_s_go_i32d "u_gi32d"
+text uf_s_go_i32r "u_gi32r"
+text uf_s_go_i64d "u_gi64d"
+text uf_s_go_i64r "u_gi64r"
+text uf_s_go_i8a "u_gi8a"
+text uf_s_go_i8s "u_gi8s"
+text uf_s_go_i8m "u_gi8m"
+text uf_s_go_i8d "u_gi8d"
+text uf_s_go_i8r "u_gi8r"
+text uf_s_go_i8n "u_gi8n"
+text uf_s_go_i16a "u_gi16a"
+text uf_s_go_i16s "u_gi16s"
+text uf_s_go_i16m "u_gi16m"
+text uf_s_go_i16d "u_gi16d"
+text uf_s_go_i16r "u_gi16r"
+text uf_s_go_i16n "u_gi16n"
+text uf_go_w3264 "fn u_gi32d a int b int to int\nif eq b 0\nret div a b\nend\nif and eq a -2147483648 eq b -1\nret a\nend\nret div a b\nend\nfn u_gi32r a int b int to int\nif eq b 0\nret rem a b\nend\nif and eq a -2147483648 eq b -1\nret 0\nend\nret rem a b\nend\nfn u_gi64d a long b long to long\nif eq b 0\nret div a b\nend\nif and eq a -9223372036854775808 eq b -1\nret a\nend\nret div a b\nend\nfn u_gi64r a long b long to long\nif eq b 0\nret rem a b\nend\nif and eq a -9223372036854775808 eq b -1\nret 0\nend\nret rem a b\nend\n"
+text uf_go_w8 "fn u_gi8w x int to byte\nu = and x 255\nif ge u 128\nret byte sub u 256\nend\nret byte u\nend\nfn u_gi8a a byte b byte to byte\nret u_gi8w add int a int b\nend\nfn u_gi8s a byte b byte to byte\nret u_gi8w sub int a int b\nend\nfn u_gi8m a byte b byte to byte\nret u_gi8w mul int a int b\nend\nfn u_gi8n a byte to byte\nret u_gi8w sub int 0 int a\nend\nfn u_gi8d a byte b byte to byte\nif eq int b 0\nret byte div int a int b\nend\nif and eq int a -128 eq int b -1\nret a\nend\nret byte div int a int b\nend\nfn u_gi8r a byte b byte to byte\nif eq int b 0\nret byte rem int a int b\nend\nif and eq int a -128 eq int b -1\nret byte 0\nend\nret byte rem int a int b\nend\n"
+text uf_go_w16 "fn u_gi16w x int to short\nu = and x 65535\nif ge u 32768\nret short sub u 65536\nend\nret short u\nend\nfn u_gi16a a short b short to short\nret u_gi16w add int a int b\nend\nfn u_gi16s a short b short to short\nret u_gi16w sub int a int b\nend\nfn u_gi16m a short b short to short\nret u_gi16w mul int a int b\nend\nfn u_gi16n a short to short\nret u_gi16w sub int 0 int a\nend\nfn u_gi16d a short b short to short\nif eq int b 0\nret short div int a int b\nend\nif and eq int a -32768 eq int b -1\nret a\nend\nret short div int a int b\nend\nfn u_gi16r a short b short to short\nif eq int b 0\nret short rem int a int b\nend\nif and eq int a -32768 eq int b -1\nret short 0\nend\nret short rem int a int b\nend\n"
 text uf_s_ln_h64a "u_hi64a"
 text uf_s_ln_h64s "u_hi64s"
 text uf_s_ln_h64m "u_hi64m2"
@@ -2427,7 +2531,7 @@ fn uf_lex_op3 u_p ulong u_ln ulong to ulong
   u_c2 = uf_byte add u_p 1
   u_c3 = uf_byte add u_p 2
   if eq u_c 38
-    if and eq u_c2 38 eq u_c3 38
+    if and eq get uf_ls_flags 4 1 and eq u_c2 38 eq u_c3 38
       uf_push_tok UF_TK_AMP u_p 3 u_ln
       ret add u_p 3
     end
@@ -2443,7 +2547,7 @@ fn uf_lex_op3 u_p ulong u_ln ulong to ulong
     ret add u_p 1
   end
   if eq u_c 124
-    if and eq u_c2 124 eq u_c3 124
+    if and eq get uf_ls_flags 4 1 and eq u_c2 124 eq u_c3 124
       uf_push_tok UF_TK_PIPE u_p 3 u_ln
       ret add u_p 3
     end
@@ -2572,9 +2676,24 @@ end
 fn uf_skip_blk_cmt u_p ulong u_ln ulong u_end0 ulong u_end1 ulong to ulong
   u_n = get uf_slen 0
   u_q = add u_p 2
+  note Rust permits nested block comments. Consume both bytes of each delimiter.
+  u_depth = ulong 1
+  u_nested = eq get uf_st 3 UF_LANG_RUST
   while lt add u_q 1 u_n bound 16777216
+    if u_nested
+      if and eq uf_byte u_q 47 eq uf_byte add u_q 1 42
+        u_depth = add u_depth 1
+        u_q = add u_q 2
+        continue
+      end
+    end
     if and eq uf_byte u_q u_end0 eq uf_byte add u_q 1 u_end1
-      ret add u_q 2
+      u_depth = sub u_depth 1
+      u_q = add u_q 2
+      if eq u_depth 0
+        ret u_q
+      end
+      continue
     end
     u_q = add u_q 1
   end
@@ -2853,6 +2972,20 @@ fn uf_skip_nl to void
   end
 end
 
+note Only simple statements reach this helper. For headers parse their own delimiters.
+fn uf_end_simple_stmt to void
+  if eq get uf_st 3 UF_LANG_C
+    uf_skip_nl
+    if ne uf_peek UF_TK_SEMI
+      uf_fail_cur_d UF_ERR_SYNTAX uf_ed_semi
+      ret
+    end
+  end
+  if eq uf_peek UF_TK_SEMI
+    uf_drop
+  end
+end
+
 fn uf_is_banned_tok u_idx ulong to bool
   if ne uf_tk u_idx UF_TK_IDENT
     ret false
@@ -2909,6 +3042,25 @@ fn uf_td_add u_tok ulong u_ty ulong to void
   put uf_td_cnt 0 add u_n 1
 end
 
+note Go allows values and package functions to shadow predeclared type names.
+note Parameters enter the local scope only after the function signature.
+fn uf_go_value_name u_idx ulong to bool
+  if ne uf_fn_find u_idx 0
+    ret true
+  end
+  if ne get uf_blk_sp 0 0
+    ret ne uf_var_find u_idx 0
+  end
+  ret false
+end
+
+fn uf_go_cast_name u_idx ulong to bool
+  if ne get uf_st 3 UF_LANG_GO
+    ret false
+  end
+  ret uf_in_tbl uf_go_om_types uf_tp u_idx uf_tl u_idx
+end
+
 fn uf_type_of_tok u_idx ulong to ulong
   if ne uf_tk u_idx UF_TK_IDENT
     ret UF_T_UNKNOWN
@@ -2957,6 +3109,20 @@ fn uf_type_of_tok u_idx ulong to ulong
       ret UF_T_VOID
     end
     ret UF_T_UNKNOWN
+  end
+  if eq get uf_st 3 UF_LANG_GO
+    if uf_go_value_name u_idx
+      ret UF_T_UNKNOWN
+    end
+    if uf_tok_eq u_idx uf_ty_go_rune
+      ret UF_T_INT
+    end
+    if uf_tok_eq u_idx uf_ty_go_byte
+      ret UF_T_UCHAR
+    end
+    if uf_tok_eq u_idx uf_ty_go_uptr
+      ret UF_T_ULONG
+    end
   end
   if uf_in_tbl uf_ty_u64 u_p u_n
     ret UF_T_ULONG
@@ -3251,6 +3417,7 @@ fn uf_var_reset to void
     put uf_var_nat u_zi uchar 0
     put uf_var_fw u_zi uchar 0
     put uf_var_lmut u_zi uchar 0
+    put uf_var_bi u_zi uint 0
     u_zi = add u_zi 1
   end
 end
@@ -3260,6 +3427,13 @@ fn uf_scope_enter to void
     ret
   end
   put uf_cur_scope 0 add get uf_cur_scope 0 1
+  if eq get uf_st 3 UF_LANG_JS
+    if ge get uf_cur_scope 0 256
+      uf_fail_cur UF_ERR_CAP
+      ret
+    end
+    put uf_js_start get uf_cur_scope 0 get uf_st 11
+  end
 end
 
 fn uf_scope_leave to void
@@ -3347,10 +3521,19 @@ fn uf_var_type u_tok ulong to ulong
   ret ulong get uf_var_ty sub u_f 1
 end
 
+fn uf_js_record_use u_slot ulong u_tok ulong to void
+  if eq get uf_st 3 UF_LANG_JS
+    if gt u_tok get uf_js_use u_slot
+      put uf_js_use u_slot u_tok
+    end
+  end
+end
+
 fn uf_var_check_mut u_slot ulong u_tok ulong to bool
   if ge u_slot UF_MAX_VARS
     ret false
   end
+  uf_js_record_use u_slot u_tok
   if eq ulong get uf_var_mut u_slot 0
     uf_fail_d UF_ERR_UNSUP ulong get uf_tline u_tok add u_tok 1 uf_ed_const_asg
     ret false
@@ -3395,6 +3578,12 @@ end
 
 fn uf_var_decl u_tok ulong u_ty ulong u_is_mut ulong u_forbid_dup bool to ulong
   u_lg = get uf_st 3
+  if eq u_lg UF_LANG_ZIG
+    if ne uf_var_find u_tok 0
+      uf_fail_d UF_ERR_SYNTAX ulong get uf_tline u_tok add u_tok 1 uf_ed_zig_shadow
+      ret 255
+    end
+  end
   if eq get uf_ls_flags 0 UF_BS_INDENT
     u_mut = uf_is_cur_muted
     u_f = uf_var_find u_tok
@@ -3423,7 +3612,7 @@ fn uf_var_decl u_tok ulong u_ty ulong u_is_mut ulong u_forbid_dup bool to ulong
   end
   u_sh = ulong 0
   if ne get uf_ls_flags 0 UF_BS_INDENT
-    if uf_var_has_prior u_tok
+    if or uf_var_has_prior u_tok uf_go_cast_name u_tok
       u_vid = uf_alloc_tmp uf_s_uv
       if not uf_ok
         ret 255
@@ -3431,12 +3620,25 @@ fn uf_var_decl u_tok ulong u_ty ulong u_is_mut ulong u_forbid_dup bool to ulong
       u_sh = add u_vid 1
     end
   end
+  if eq u_lg UF_LANG_JS
+    note A new binding hides the outer slot from block entry through its initializer.
+    u_outer = uf_var_find u_tok
+    if ne u_outer 0
+      u_use = get uf_js_use sub u_outer 1
+      if and ne u_use 0 ge u_use get uf_js_start get uf_cur_scope 0
+        uf_fail_d UF_ERR_UNSUP ulong get uf_tline u_use add u_use 1 uf_ed_js_tdz
+        ret 255
+      end
+    end
+    put uf_js_use u_n 0
+  end
   put uf_var_tok u_n uint u_tok
   put uf_var_ty u_n uchar u_ty
   put uf_var_scope u_n uchar get uf_cur_scope 0
   put uf_var_mut u_n uchar u_is_mut
   put uf_var_active u_n uchar 1
   put uf_var_shadow u_n uint u_sh
+  put uf_var_bi u_n uint 0
   if and eq get uf_ls_flags 0 UF_BS_INDENT uf_is_cur_muted
     put uf_var_maybe u_n uchar 1
   else
@@ -3472,10 +3674,16 @@ fn uf_fn_add u_tok ulong u_ret ulong u_ar ulong to ulong
     ret 255
   end
   put uf_fnt_tok u_n uint u_tok
+  put uf_fnt_shadow u_n 0
+  if uf_go_cast_name u_tok
+    u_fid = uf_alloc_tmp uf_s_gof
+    put uf_fnt_shadow u_n uint add u_fid 1
+  end
   put uf_fnt_ret u_n uchar u_ret
   put uf_fnt_ar u_n uchar u_ar
   put uf_fnt_rnat u_n uchar 0
   put uf_fnt_rfw u_n uchar 0
+  put uf_fnt_pow u_n uchar 0
   u_j = ulong 0
   while lt u_j 6 bound 8
     put uf_fnt_pty add mul u_n 6 u_j uchar UF_T_UNKNOWN
@@ -4189,6 +4397,71 @@ fn uf_bi_add_signed u_a ulong u_b ulong u_sub_b bool to ulong
   ret u_d
 end
 
+fn uf_bi_mul64_hi u_a ulong u_b ulong to ulong
+  u_a0 = and u_a 4294967295
+  u_a1 = shr u_a 32
+  u_b0 = and u_b 4294967295
+  u_b1 = shr u_b 32
+  u_p00 = mul u_a0 u_b0
+  u_p01 = mul u_a0 u_b1
+  u_p10 = mul u_a1 u_b0
+  u_p11 = mul u_a1 u_b1
+  u_mid = add add shr u_p00 32 and u_p01 4294967295 and u_p10 4294967295
+  ret add add u_p11 shr u_p01 32 add shr u_p10 32 shr u_mid 32
+end
+
+fn uf_bi_mul_cell u_idx ulong u_wa ulong u_wb ulong u_c ulong to ulong
+  u_lo = mul u_wa u_wb
+  u_cur = get uf_bi_limbs u_idx
+  u_s1 = add u_cur u_lo
+  u_c1 = ulong 0
+  if lt u_s1 u_cur
+    u_c1 = ulong 1
+  end
+  u_s2 = add u_s1 u_c
+  u_c2 = ulong 0
+  if lt u_s2 u_s1
+    u_c2 = ulong 1
+  end
+  put uf_bi_limbs u_idx u_s2
+  ret add add uf_bi_mul64_hi u_wa u_wb u_c1 u_c2
+end
+
+fn uf_bi_mul_row u_d ulong u_a ulong u_b ulong u_i ulong to bool
+  u_wa = get uf_bi_limbs add mul u_a 8 u_i
+  if eq u_wa 0
+    ret true
+  end
+  u_c = ulong 0
+  for u_j ulong 8
+    u_wb = get uf_bi_limbs add mul u_b 8 u_j
+    u_k = add u_i u_j
+    if ge u_k 8
+      if or ne u_wb 0 ne u_c 0
+        ret false
+      end
+      continue
+    end
+    u_c = uf_bi_mul_cell add mul u_d 8 u_k u_wa u_wb u_c
+  end
+  ret eq u_c 0
+end
+
+fn uf_bi_mul u_a ulong u_b ulong to ulong
+  u_d = uf_bi_alloc
+  if eq u_d 65535
+    ret 65535
+  end
+  for u_i ulong 8
+    if not uf_bi_mul_row u_d u_a u_b u_i
+      ret 65535
+    end
+  end
+  put uf_bi_neg u_d uchar xor ulong get uf_bi_neg u_a ulong get uf_bi_neg u_b
+  uf_bi_norm u_d
+  ret u_d
+end
+
 fn uf_bi_negate u_a ulong to ulong
   u_d = uf_bi_copy u_a
   if eq u_d 65535
@@ -4341,6 +4614,16 @@ fn uf_node_to_bi u_nid ulong to ulong
     ret 65535
   end
   u_k = ulong get uf_nkind u_nid
+  if and eq u_k UF_N_UNOP eq ulong get uf_na u_nid UF_OP_NEG
+    u_ch = ulong get uf_nb u_nid
+    if eq ulong get uf_nkind u_ch UF_N_NUM
+      u_pool = ulong get uf_nc u_ch
+      if ne u_pool 0
+        ret uf_bi_negate sub u_pool 1
+      end
+    end
+    ret 65535
+  end
   if eq u_k UF_N_BIGINT
     ret ulong get uf_na u_nid
   end
@@ -4362,6 +4645,17 @@ end
 
 fn uf_mk_cast_imp u_to ulong u_ch ulong u_imp ulong to ulong
   u_ct0 = uf_node_ty u_ch
+  note In a typed Rust binding or return, invert an unsuffixed literal at
+  note the destination width. Explicit as-casts still convert the result.
+  if and eq get uf_st 3 UF_LANG_RUST and ne u_imp 0 uf_is_int_ty u_to
+    if and eq ulong get uf_nkind u_ch UF_N_UNOP eq ulong get uf_na u_ch UF_OP_BNOT
+      u_lit = ulong get uf_nb u_ch
+      if and eq uf_node_ty u_lit UF_T_UNKNOWN eq ulong get uf_nkind u_lit UF_N_NUM
+        uf_set_nty u_ch u_to
+        ret u_ch
+      end
+    end
+  end
   if or eq u_ct0 UF_T_VOID or eq u_ct0 UF_T_RANGE and eq u_to UF_T_BOOL ne u_ct0 UF_T_BOOL
     uf_fail_cur UF_ERR_UNSUP
     ret 0
@@ -4552,6 +4846,19 @@ end
 
 fn uf_build_val_logic u_op ulong u_lhs ulong u_rhs ulong u_lt ulong u_rt ulong to ulong
   u_lg = get uf_st 3
+  note Python selects an operand. Converting a known integer to match an
+  note unselected float first would discard low bits above 2^53.
+  if and eq u_lg UF_LANG_PYTHON uf_is_float_ty u_rt
+    if uf_is_int_ty u_lt
+      u_bi = uf_node_to_bi u_lhs
+      if ne u_bi 65535
+        if eq uf_bi_is_zero u_bi eq u_op UF_OP_LAND
+          ret u_lhs
+        end
+        ret u_rhs
+      end
+    end
+  end
   if eq u_lg UF_LANG_JS
     if or eq u_lt UF_T_BOOL eq u_rt UF_T_BOOL
       uf_fail_cur_d UF_ERR_UNSUP uf_ed_js_btype
@@ -4806,14 +5113,90 @@ fn uf_py_fold_shift u_op ulong u_lhs ulong u_rhs ulong to ulong
   ret 4294967295
 end
 
+note Only Python integer literals carry an exact pool index plus one in nc.
+note Return the magnitude or a sentinel outside the signed literal range.
+fn uf_py_magnitude u_n ulong to ulong
+  u_kind = ulong get uf_nkind u_n
+  if eq u_kind UF_N_ICONST
+    ret ulong get uf_na u_n
+  end
+  if and eq u_kind UF_N_UNOP eq ulong get uf_na u_n UF_OP_NEG
+    u_n = ulong get uf_nb u_n
+  end
+  if eq ulong get uf_nkind u_n UF_N_NUM
+    u_pool = ulong get uf_nc u_n
+    if ne u_pool 0
+      ret get uf_bi_limbs mul sub u_pool 1 8
+    end
+  end
+  ret 9223372036854775808
+end
+
+fn uf_py_lit_neg u_n ulong to bool
+  if eq ulong get uf_nkind u_n UF_N_ICONST
+    ret ne ulong get uf_nb u_n 0
+  end
+  ret eq ulong get uf_nkind u_n UF_N_UNOP
+end
+
+fn uf_py_wide_sum u_op ulong u_lhs ulong u_rhs ulong to bool
+  u_av = uf_py_magnitude u_lhs
+  u_bv = uf_py_magnitude u_rhs
+  if or gt u_av 9223372036854775807 gt u_bv 9223372036854775807
+    ret false
+  end
+  u_neg = uf_py_lit_neg u_lhs
+  if ne u_neg ne uf_py_lit_neg u_rhs eq u_op UF_OP_SUB
+    ret false
+  end
+  if u_neg
+    ret gt u_av sub ulong 9223372036854775808 u_bv
+  end
+  ret gt u_av sub ulong 9223372036854775807 u_bv
+end
+
+fn uf_py_wide_mul u_lhs ulong u_rhs ulong to bool
+  u_av = uf_py_magnitude u_lhs
+  u_bv = uf_py_magnitude u_rhs
+  if or gt u_av 9223372036854775807 gt u_bv 9223372036854775807
+    ret false
+  end
+  if or eq u_av 0 eq u_bv 0
+    ret false
+  end
+  if ne uf_py_lit_neg u_lhs uf_py_lit_neg u_rhs
+    ret gt u_av div ulong 9223372036854775808 u_bv
+  end
+  ret gt u_av div ulong 9223372036854775807 u_bv
+end
+
 fn uf_py_fold_bi_binop u_op ulong u_lhs ulong u_rhs ulong to ulong
+  if or eq u_op UF_OP_FLOORDIV eq u_op UF_OP_FLOORMOD
+    if eq uf_try_const_i64 u_rhs 0
+      if not uf_has_sc_op_on_stk
+        uf_fail_cur_d UF_ERR_UNSUP uf_ed_py_zero
+        ret 0
+      end
+    end
+  end
   if or eq u_op UF_OP_SHL eq u_op UF_OP_SHR
     ret uf_py_fold_shift u_op u_lhs u_rhs
   end
   u_lk = ulong get uf_nkind u_lhs
   u_rk = ulong get uf_nkind u_rhs
   if and ne u_lk UF_N_BIGINT ne u_rk UF_N_BIGINT
-    ret 4294967295
+    if eq u_op UF_OP_MUL
+      if not uf_py_wide_mul u_lhs u_rhs
+        ret 4294967295
+      end
+    else
+      if and ne u_op UF_OP_ADD ne u_op UF_OP_SUB
+        ret 4294967295
+      end
+      if not uf_py_wide_sum u_op u_lhs u_rhs
+        ret 4294967295
+      end
+    end
   end
   u_lb = uf_node_to_bi u_lhs
   u_rb = uf_node_to_bi u_rhs
@@ -4829,6 +5212,16 @@ fn uf_py_fold_bi_binop u_op ulong u_lhs ulong u_rhs ulong to ulong
     u_n = uf_mk_node UF_N_BIGINT u_d 0 0
     uf_set_nty u_n UF_T_LONG
     ret u_n
+  end
+  if eq u_op UF_OP_MUL
+    u_dm = uf_bi_mul u_lb u_rb
+    if eq u_dm 65535
+      uf_fail_cur_d UF_ERR_UNSUP uf_ed_py_ovf
+      ret 0
+    end
+    u_nm = uf_mk_node UF_N_BIGINT u_dm 0 0
+    uf_set_nty u_nm UF_T_LONG
+    ret u_nm
   end
   if or eq u_op UF_OP_AND or eq u_op UF_OP_OR eq u_op UF_OP_XOR
     u_d2 = uf_bi_bit u_op u_lb u_rb
@@ -5063,6 +5456,9 @@ fn uf_lean_node_fw u_nid ulong to ulong
       ret 2
     end
   end
+  if eq u_k UF_N_CAST
+    ret shr ulong get uf_nc u_nid 2
+  end
   ret 0
 end
 
@@ -5228,6 +5624,12 @@ fn uf_lean_expr_has_nat u_root ulong to bool
         uf_em_push ulong get uf_nb u_id 0
       end
     end
+    if eq u_k UF_N_CAST
+      if ne and ulong get uf_nc u_id 2 0
+        ret true
+      end
+      continue
+    end
   end
   ret false
 end
@@ -5278,6 +5680,12 @@ fn uf_lean_expr_has_nonnat u_root ulong to bool
       if or eq u_a UF_OP_ADD or eq u_a UF_OP_SUB or eq u_a UF_OP_MUL or eq u_a UF_OP_DIV or eq u_a UF_OP_REM eq u_a UF_OP_POW
         uf_em_push ulong get uf_nc u_id 0
         uf_em_push ulong get uf_nb u_id 0
+        continue
+      end
+      ret true
+    end
+    if eq u_k UF_N_CAST
+      if ne and ulong get uf_nc u_id 2 0
         continue
       end
       ret true
@@ -5410,6 +5818,250 @@ fn uf_lean_try_fw_bin u_op ulong u_lhs ulong u_rhs ulong u_lt ulong u_rt ulong t
   ret u_fwr
 end
 
+note Preserve a wide shift count until the range check. A helper call evaluates
+note each argument once and never executes a trapping out-of-range shift.
+fn uf_go_shift u_op ulong u_lhs ulong u_rhs ulong u_lt ulong u_rt ulong to ulong
+  if eq u_rt UF_T_UNKNOWN
+    if uf_lean_is_neg_lit u_rhs
+      uf_fail_cur UF_ERR_UNSUP
+      ret 0
+    end
+    if and eq ulong get uf_nkind u_rhs UF_N_NUM or uf_is_unsigned_ty u_lt eq u_op UF_OP_SHR
+      if and ne u_lt UF_T_UCHAR and ne u_lt UF_T_USHORT and ne u_lt UF_T_BYTE ne u_lt UF_T_SHORT
+        if lt uf_num_tok_val ulong get uf_na u_rhs uf_int_width u_lt
+          ret 0
+        end
+      end
+    end
+  else
+    if not uf_is_int_ty u_rt
+      uf_fail_cur UF_ERR_UNSUP
+      ret 0
+    end
+    if uf_lean_is_neg_lit u_rhs
+      uf_fail_cur UF_ERR_UNSUP
+      ret 0
+    end
+  end
+  u_kind = UF_OP_GSHL32
+  u_bit = ulong 1
+  if eq u_lt UF_T_ULONG
+    u_kind = UF_OP_GSHL64
+    u_bit = ulong 2
+  else
+    if eq u_lt UF_T_UCHAR
+      u_kind = UF_OP_GSHL8
+      u_bit = ulong 4
+    else
+      if eq u_lt UF_T_USHORT
+        u_kind = UF_OP_GSHL16
+        u_bit = ulong 8
+      else
+        if eq u_lt UF_T_INT
+          u_kind = UF_OP_GL32S
+          u_bit = ulong 16
+        else
+          if eq u_lt UF_T_LONG
+            u_kind = UF_OP_GL64S
+            u_bit = ulong 32
+          else
+            if eq u_lt UF_T_BYTE
+              u_kind = UF_OP_GL8S
+              u_bit = ulong 64
+            else
+              if eq u_lt UF_T_SHORT
+                u_kind = UF_OP_GL16S
+                u_bit = ulong 128
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  if eq u_op UF_OP_SHR
+    u_kind = add u_kind 1
+  end
+  put uf_go_shifts 0 or get uf_go_shifts 0 u_bit
+  u_node = uf_mk_node UF_N_BINOP u_kind u_lhs u_rhs
+  uf_set_nty u_node u_lt
+  ret u_node
+end
+
+fn uf_go_i32_operand u_n ulong to bool
+  u_ty = uf_node_ty u_n
+  if or eq u_ty UF_T_INT eq u_ty UF_T_UNKNOWN
+    ret true
+  end
+  if and eq u_ty UF_T_LONG uf_lean_is_neg_lit u_n
+    if eq ulong get uf_nkind u_n UF_N_ICONST
+      if gt ulong get uf_na u_n 2147483648
+        ret false
+      end
+    else
+      if not uf_lean_lit_fits_i32 u_n
+        ret false
+      end
+    end
+    uf_set_nty u_n UF_T_INT
+    ret true
+  end
+  ret false
+end
+
+note Check the source types before algebraic folds or numeric promotion can erase them.
+fn uf_bool_op_ok u_lg ulong u_op ulong u_lt ulong u_rt ulong to bool
+  if not or eq u_lg UF_LANG_GO or eq u_lg UF_LANG_RUST or eq u_lg UF_LANG_ZIG eq u_lg UF_LANG_LEAN
+    ret true
+  end
+  if and ne u_lt UF_T_BOOL ne u_rt UF_T_BOOL
+    ret and ne u_op UF_OP_LAND ne u_op UF_OP_LOR
+  end
+  if or ne u_lt UF_T_BOOL ne u_rt UF_T_BOOL
+    ret false
+  end
+  if or eq u_op UF_OP_EQ or eq u_op UF_OP_NE or eq u_op UF_OP_LAND eq u_op UF_OP_LOR
+    ret true
+  end
+  if or eq u_lg UF_LANG_RUST eq u_lg UF_LANG_LEAN
+    ret or and ge u_op UF_OP_AND le u_op UF_OP_XOR and ge u_op UF_OP_LT le u_op UF_OP_GE
+  end
+  ret false
+end
+
+fn uf_go_neg_lit_fit u_n ulong u_ty ulong to bool
+  u_t = uf_node_ty u_n
+  if eq u_t u_ty
+    ret true
+  end
+  if eq u_t UF_T_UNKNOWN
+    ret true
+  end
+  if and eq u_t UF_T_LONG uf_lean_is_neg_lit u_n
+    if eq ulong get uf_nkind u_n UF_N_ICONST
+      u_mv = ulong get uf_na u_n
+      if and eq u_ty UF_T_BYTE gt u_mv 128
+        ret false
+      end
+      if and eq u_ty UF_T_SHORT gt u_mv 32768
+        ret false
+      end
+      if and eq u_ty UF_T_INT gt u_mv 2147483648
+        ret false
+      end
+      uf_set_nty u_n u_ty
+      ret true
+    end
+  end
+  ret false
+end
+
+fn uf_go_wrap_bin u_op ulong u_lhs ulong u_rhs ulong u_lt ulong u_rt ulong to ulong
+  if and ne u_op UF_OP_ADD and ne u_op UF_OP_SUB and ne u_op UF_OP_MUL and ne u_op UF_OP_DIV ne u_op UF_OP_REM
+    ret 0
+  end
+  u_ty = UF_T_UNKNOWN
+  if or eq u_lt UF_T_BYTE eq u_rt UF_T_BYTE
+    u_ty = UF_T_BYTE
+  else
+    if or eq u_lt UF_T_SHORT eq u_rt UF_T_SHORT
+      u_ty = UF_T_SHORT
+    else
+      if or eq u_lt UF_T_INT eq u_rt UF_T_INT
+        u_ty = UF_T_INT
+      else
+        if or eq u_lt UF_T_LONG eq u_rt UF_T_LONG
+          u_ty = UF_T_LONG
+        end
+      end
+    end
+  end
+  if eq u_ty UF_T_UNKNOWN
+    ret 0
+  end
+  if or not uf_go_neg_lit_fit u_lhs u_ty not uf_go_neg_lit_fit u_rhs u_ty
+    ret 0
+  end
+  u_wop = ulong 0
+  if eq u_ty UF_T_INT
+    if eq u_op UF_OP_DIV
+      u_wop = UF_OP_GI32D
+      put uf_go_wrap 0 or get uf_go_wrap 0 1
+    else
+      if eq u_op UF_OP_REM
+        u_wop = UF_OP_GI32R
+        put uf_go_wrap 0 or get uf_go_wrap 0 1
+      else
+        ret uf_lean_try_fw_bin u_op u_lhs u_rhs u_ty u_ty
+      end
+    end
+  end
+  if eq u_ty UF_T_LONG
+    if eq u_op UF_OP_ADD
+      u_wop = UF_OP_HI64A
+      uf_lean_hlp_mark 2
+    end
+    if eq u_op UF_OP_SUB
+      u_wop = UF_OP_HI64S
+      uf_lean_hlp_mark 2
+    end
+    if eq u_op UF_OP_MUL
+      u_wop = UF_OP_HI64M
+      uf_lean_hlp_mark 2
+    end
+    if eq u_op UF_OP_DIV
+      u_wop = UF_OP_GI64D
+      put uf_go_wrap 0 or get uf_go_wrap 0 1
+    end
+    if eq u_op UF_OP_REM
+      u_wop = UF_OP_GI64R
+      put uf_go_wrap 0 or get uf_go_wrap 0 1
+    end
+  end
+  if eq u_ty UF_T_BYTE
+    put uf_go_wrap 0 or get uf_go_wrap 0 2
+    if eq u_op UF_OP_ADD
+      u_wop = UF_OP_GI8A
+    end
+    if eq u_op UF_OP_SUB
+      u_wop = UF_OP_GI8S
+    end
+    if eq u_op UF_OP_MUL
+      u_wop = UF_OP_GI8M
+    end
+    if eq u_op UF_OP_DIV
+      u_wop = UF_OP_GI8D
+    end
+    if eq u_op UF_OP_REM
+      u_wop = UF_OP_GI8R
+    end
+  end
+  if eq u_ty UF_T_SHORT
+    put uf_go_wrap 0 or get uf_go_wrap 0 4
+    if eq u_op UF_OP_ADD
+      u_wop = UF_OP_GI16A
+    end
+    if eq u_op UF_OP_SUB
+      u_wop = UF_OP_GI16S
+    end
+    if eq u_op UF_OP_MUL
+      u_wop = UF_OP_GI16M
+    end
+    if eq u_op UF_OP_DIV
+      u_wop = UF_OP_GI16D
+    end
+    if eq u_op UF_OP_REM
+      u_wop = UF_OP_GI16R
+    end
+  end
+  if eq u_wop 0
+    ret 0
+  end
+  u_wnd = uf_mk_node UF_N_BINOP u_wop u_lhs u_rhs
+  uf_set_nty u_wnd u_ty
+  ret u_wnd
+end
+
 fn uf_build_binop u_op ulong u_lhs ulong u_rhs ulong to ulong
   u_lt = uf_node_ty u_lhs
   u_rt = uf_node_ty u_rhs
@@ -5420,6 +6072,41 @@ fn uf_build_binop u_op ulong u_lhs ulong u_rhs ulong to ulong
   u_lg = get uf_st 3
   if eq u_lg UF_LANG_JS
     ret uf_build_js_binop u_op u_lhs u_rhs
+  end
+  if not uf_bool_op_ok u_lg u_op u_lt u_rt
+    uf_fail_cur_d UF_ERR_UNSUP uf_ed_bool_op
+    ret 0
+  end
+  note Boolean bitwise operations evaluate both operands, unlike short-circuit logic.
+  if and eq u_lt UF_T_BOOL and eq u_rt UF_T_BOOL and ge u_op UF_OP_AND le u_op UF_OP_XOR
+    if or eq u_lg UF_LANG_RUST eq u_lg UF_LANG_LEAN
+      u_lhs = uf_mk_cast_imp UF_T_INT u_lhs 1
+      u_rhs = uf_mk_cast_imp UF_T_INT u_rhs 1
+      u_lhs = uf_mk_node UF_N_BINOP u_op u_lhs u_rhs
+      uf_set_nty u_lhs UF_T_INT
+      ret uf_mk_truth u_lhs
+    end
+  end
+  if eq u_lg UF_LANG_GO
+    if or eq u_op UF_OP_SHR eq u_op UF_OP_SHL
+      if uf_is_int_ty u_lt
+        u_pf = uf_go_shift u_op u_lhs u_rhs u_lt u_rt
+        if or ne u_pf 0 not uf_ok
+          ret u_pf
+        end
+      else
+        if and eq u_lt UF_T_UNKNOWN ne u_rt UF_T_UNKNOWN
+          u_pf = uf_go_shift u_op uf_mk_cast UF_T_INT u_lhs u_rhs UF_T_INT u_rt
+          if or ne u_pf 0 not uf_ok
+            ret u_pf
+          end
+        end
+      end
+    end
+    u_pf = uf_go_wrap_bin u_op u_lhs u_rhs u_lt u_rt
+    if ne u_pf 0
+      ret u_pf
+    end
   end
   if eq u_lg UF_LANG_PYTHON
     u_pf = uf_py_fold_bi_binop u_op u_lhs u_rhs
@@ -5614,6 +6301,19 @@ end
 
 fn uf_e_reduce_unary u_op ulong u_a ulong u_rhs ulong to bool
   u_rt0 = uf_node_ty u_rhs
+  note Rust overloads ! on booleans and integers. Resolve after binding the operand.
+  if and eq get uf_st 3 UF_LANG_RUST eq u_op UF_OP_LNOT
+    if ne u_rt0 UF_T_BOOL
+      if eq u_rt0 UF_T_UNKNOWN
+        u_rt0 = UF_T_INT
+      end
+      if not uf_is_int_ty u_rt0
+        uf_fail_cur UF_ERR_UNSUP
+        ret false
+      end
+      u_op = UF_OP_BNOT
+    end
+  end
   if or eq u_rt0 UF_T_VOID eq u_rt0 UF_T_RANGE
     uf_fail_cur UF_ERR_UNSUP
     ret false
@@ -5700,6 +6400,10 @@ fn uf_e_reduce_unary u_op ulong u_a ulong u_rhs ulong to bool
     end
   end
   if and eq u_op UF_OP_NEG eq get uf_ls_flags 4 1
+    if uf_lean_expr_has_nat u_rhs
+      uf_fail_cur UF_ERR_UNSUP
+      ret false
+    end
     if uf_lean_promote_neg_pow u_rhs
       u_rt0 = UF_T_LONG
     end
@@ -5713,6 +6417,27 @@ fn uf_e_reduce_unary u_op ulong u_a ulong u_rhs ulong to bool
         put uf_na u_nd uint UF_OP_HI32N
       else
         put uf_na u_nd uint UF_OP_HI64N
+      end
+    end
+  end
+  if and eq u_op UF_OP_NEG eq get uf_st 3 UF_LANG_GO
+    if eq u_rt0 UF_T_INT
+      uf_lean_hlp_mark 1
+      put uf_na u_nd uint UF_OP_HI32N
+    else
+      if eq u_rt0 UF_T_LONG
+        uf_lean_hlp_mark 2
+        put uf_na u_nd uint UF_OP_HI64N
+      else
+        if eq u_rt0 UF_T_BYTE
+          put uf_go_wrap 0 or get uf_go_wrap 0 2
+          put uf_na u_nd uint UF_OP_GI8N
+        else
+          if eq u_rt0 UF_T_SHORT
+            put uf_go_wrap 0 or get uf_go_wrap 0 4
+            put uf_na u_nd uint UF_OP_GI16N
+          end
+        end
       end
     end
   end
@@ -5751,6 +6476,51 @@ fn uf_e_reduce_unary u_op ulong u_a ulong u_rhs ulong to bool
   ret true
 end
 
+note In Python (x << k) >> k is x for every nonnegative integer k.
+note Defer only stable local reads. No call or computed count is elided.
+note The runtime helper retains the negative-count trap. An unmatched
+note pending node makes the whole expression fail before emission.
+fn uf_py_shift_pair u_op ulong u_lhs ulong u_rhs ulong to bool
+  if ne ulong get uf_nkind u_rhs UF_N_IDENT
+    ret false
+  end
+  if ne uf_node_ty u_rhs UF_T_LONG
+    ret false
+  end
+  u_slot = ulong get uf_nb u_rhs
+  if eq u_slot 0
+    ret false
+  end
+  if eq u_op UF_OP_SHL
+    if ne ulong get uf_nkind u_lhs UF_N_IDENT
+      ret false
+    end
+    if ne uf_node_ty u_lhs UF_T_LONG
+      ret false
+    end
+    if uf_has_sc_op_on_stk
+      ret false
+    end
+    u_n = uf_mk_node UF_N_PY_PENDING_SHL u_lhs u_slot 0
+    uf_set_nty u_n UF_T_LONG
+    put uf_py_pending 0 add get uf_py_pending 0 1
+    uf_e_push_val u_n
+    ret true
+  end
+  if ne ulong get uf_nkind u_lhs UF_N_PY_PENDING_SHL
+    ret false
+  end
+  if ne ulong get uf_nb u_lhs u_slot
+    ret false
+  end
+  u_x = ulong get uf_na u_lhs
+  u_out = uf_mk_node UF_N_BINOP UF_OP_PY_ROUNDTRIP u_x u_rhs
+  uf_set_nty u_out UF_T_LONG
+  put uf_py_pending 0 sub get uf_py_pending 0 1
+  uf_e_push_val u_out
+  ret true
+end
+
 fn uf_e_reduce_one to bool
   u_osp = get uf_eosp 0
   if eq u_osp 0
@@ -5780,6 +6550,13 @@ fn uf_e_reduce_one to bool
   u_rhs = ulong get uf_eval_n sub u_vsp 1
   u_lhs = ulong get uf_eval_n sub u_vsp 2
   put uf_esp 0 sub u_vsp 2
+  if eq get uf_st 3 UF_LANG_PYTHON
+    if or eq u_op UF_OP_SHL eq u_op UF_OP_SHR
+      if uf_py_shift_pair u_op u_lhs u_rhs
+        ret true
+      end
+    end
+  end
   uf_e_push_val uf_build_binop u_op u_lhs u_rhs
   ret true
 end
@@ -5853,6 +6630,16 @@ fn uf_e_reduce_prec u_minp ulong to void
   end
 end
 
+fn uf_value_needs_cast u_to ulong u_from ulong to bool
+  if or eq u_to UF_T_UNKNOWN eq u_to u_from
+    ret false
+  end
+  if eq u_from UF_T_UNKNOWN
+    ret and eq get uf_st 3 UF_LANG_C uf_is_narrow_int u_to
+  end
+  ret true
+end
+
 fn uf_cast_call_args u_fidx ulong u_astart ulong u_cnt ulong to void
   u_ai = ulong 0
   while lt u_ai u_cnt bound 8
@@ -5865,19 +6652,17 @@ fn uf_cast_call_args u_fidx ulong u_astart ulong u_cnt ulong to void
         ret
       end
       u_pty = ulong get uf_fnt_pty add mul u_fidx 6 u_ai
-      if ne u_pty UF_T_UNKNOWN
-        if and ne u_at UF_T_UNKNOWN ne u_at u_pty
-          if eq get uf_ls_flags 4 1
-            if and eq u_pty UF_T_INT eq u_at UF_T_LONG
-              if uf_lean_is_neg_lit u_an
-                if uf_lean_lit_fits_i32 u_an
-                  uf_set_nty u_an UF_T_INT
-                end
+      if uf_value_needs_cast u_pty u_at
+        if eq get uf_ls_flags 4 1
+          if and eq u_pty UF_T_INT eq u_at UF_T_LONG
+            if uf_lean_is_neg_lit u_an
+              if uf_lean_lit_fits_i32 u_an
+                uf_set_nty u_an UF_T_INT
               end
             end
-          else
-            put uf_args u_pos uint uf_mk_cast_imp u_pty u_an 1
           end
+        else
+          put uf_args u_pos uint uf_mk_cast_imp u_pty u_an 1
         end
       end
     end
@@ -6036,6 +6821,19 @@ fn uf_try_c_cast to ulong
   ret UF_T_UNKNOWN
 end
 
+fn uf_py_try_bi_ident u_vf ulong to bool
+  if and eq get uf_st 3 UF_LANG_PYTHON ne u_vf 0
+    u_vbi = ulong get uf_var_bi sub u_vf 1
+    if ne u_vbi 0
+      u_nbi = uf_mk_node UF_N_BIGINT sub u_vbi 1 0 0
+      uf_set_nty u_nbi UF_T_LONG
+      uf_e_push_val u_nbi
+      ret true
+    end
+  end
+  ret false
+end
+
 fn uf_e_handle_ident to ulong
   u_id = uf_take
   if uf_is_banned_tok u_id
@@ -6122,6 +6920,12 @@ fn uf_e_handle_ident to ulong
   end
   if and not u_skip_lp eq u_nx UF_TK_LPAREN
     uf_drop
+    if eq get uf_st 3 UF_LANG_GO
+      if ne uf_var_find u_id 0
+        uf_fail UF_ERR_UNSUP ulong get uf_tline u_id
+        ret 0
+      end
+    end
     u_ty = uf_type_of_tok u_id
     if ne u_ty UF_T_UNKNOWN
       if eq get uf_st 3 UF_LANG_PYTHON
@@ -6180,8 +6984,22 @@ fn uf_e_handle_ident to ulong
     ret 0
   end
   u_vf = uf_var_find u_id
+  if and eq u_vf 0 eq get uf_st 3 UF_LANG_RUST
+    if uf_var_has_prior u_id
+      uf_fail_d UF_ERR_UNSUP ulong get uf_tline u_id add u_id 1 uf_ed_undecl
+      ret 0
+    end
+  end
+  if and eq u_vf 0 eq get uf_st 3 UF_LANG_C
+    uf_fail_d UF_ERR_SYNTAX ulong get uf_tline u_id add u_id 1 uf_ed_unknown_var
+    ret 0
+  end
+  if uf_py_try_bi_ident u_vf
+    ret 1
+  end
   u_n = uf_mk_node UF_N_IDENT u_id u_vf 0
   if ne u_vf 0
+    uf_js_record_use sub u_vf 1 u_id
     uf_set_nty u_n ulong get uf_var_ty sub u_vf 1
   else
     if eq get uf_st 3 UF_LANG_JS
@@ -6274,7 +7092,7 @@ fn uf_e_val_step to ulong
         ret 0
       end
       if uf_bi_fits_i64 u_pbi
-        u_npn = uf_mk_node UF_N_NUM u_t 0 0
+        u_npn = uf_mk_node UF_N_NUM u_t 0 add u_pbi 1
         uf_set_nty u_npn UF_T_LONG
         uf_e_push_val u_npn
         ret 1
@@ -6365,6 +7183,157 @@ fn uf_e_val_step to ulong
   end
   uf_fail_cur UF_ERR_SYNTAX
   ret 0
+end
+
+fn uf_lean_nat_sat_sub u_root ulong to bool
+  put uf_em_sp 0 0
+  uf_em_push u_root 0
+  while uf_ok bound 4096
+    u_sp = get uf_em_sp 0
+    if eq u_sp 0
+      ret true
+    end
+    u_top = sub u_sp 1
+    u_id = ulong get uf_em_n u_top
+    put uf_em_sp 0 u_top
+    if ge u_id len uf_nkind
+      continue
+    end
+    u_k = ulong get uf_nkind u_id
+    u_a = ulong get uf_na u_id
+    u_ty = uf_node_ty u_id
+    if or uf_is_signed_ty u_ty or eq u_ty UF_T_BOOL uf_is_float_ty u_ty
+      ret false
+    end
+    if and ne u_ty UF_T_UNKNOWN ne u_ty UF_T_ULONG
+      ret false
+    end
+    if ne uf_lean_node_fw u_id 0
+      ret false
+    end
+    if eq u_k UF_N_NUM
+      continue
+    end
+    if eq u_k UF_N_ICONST
+      if uf_lean_is_neg_lit u_id
+        ret false
+      end
+      continue
+    end
+    if eq u_k UF_N_IDENT
+      continue
+    end
+    if eq u_k UF_N_CALL
+      continue
+    end
+    if eq u_k UF_N_CAST
+      if ne and ulong get uf_nc u_id 2 0
+        continue
+      end
+      ret false
+    end
+    if eq u_k UF_N_BINOP
+      if eq u_a UF_OP_SUB
+        put uf_na u_id uint UF_OP_NSUB
+        uf_set_nty u_id UF_T_ULONG
+        uf_em_push ulong get uf_nc u_id 0
+        uf_em_push ulong get uf_nb u_id 0
+        continue
+      end
+      if or eq u_a UF_OP_NSUB or eq u_a UF_OP_ADD or eq u_a UF_OP_MUL or eq u_a UF_OP_DIV or eq u_a UF_OP_REM eq u_a UF_OP_POW
+        uf_em_push ulong get uf_nc u_id 0
+        uf_em_push ulong get uf_nb u_id 0
+        continue
+      end
+      ret false
+    end
+    ret false
+  end
+  ret false
+end
+
+fn uf_lean_ascribe to ulong
+  if eq get uf_eosp 0 0
+    ret 3
+  end
+  uf_e_reduce_prec 1
+  if not uf_ok
+    ret 0
+  end
+  u_os = get uf_eosp 0
+  if eq u_os 0
+    ret 3
+  end
+  u_oi = sub u_os 1
+  if ne ulong get uf_eop_k u_oi UF_OP_LPAREN
+    ret 3
+  end
+  uf_drop
+  u_a = uf_parse_type_span
+  if not uf_ok
+    ret 0
+  end
+  if eq u_a UF_T_UNKNOWN
+    uf_fail_cur UF_ERR_SYNTAX
+    ret 0
+  end
+  u_fl = add mul get uf_last_nat 0 2 mul get uf_last_fw 0 4
+  if ne uf_peek UF_TK_RPAREN
+    uf_fail_cur UF_ERR_SYNTAX
+    ret 0
+  end
+  uf_drop
+  put uf_eosp 0 u_oi
+  u_vsp = get uf_esp 0
+  if eq u_vsp 0
+    uf_fail_cur UF_ERR_SYNTAX
+    ret 0
+  end
+  u_ch = ulong get uf_eval_n sub u_vsp 1
+  put uf_esp 0 sub u_vsp 1
+  u_ct0 = uf_node_ty u_ch
+  if eq u_fl 0
+    if eq u_a UF_T_BOOL
+      if ne u_ct0 UF_T_BOOL
+        uf_fail_cur UF_ERR_UNSUP
+        ret 0
+      end
+      uf_e_push_val u_ch
+      ret 1
+    end
+    if eq u_ct0 UF_T_BOOL
+      uf_fail_cur UF_ERR_UNSUP
+      ret 0
+    end
+    uf_e_push_val uf_mk_cast u_a u_ch
+    ret 1
+  end
+  if or eq u_ct0 UF_T_VOID or eq u_ct0 UF_T_RANGE and eq u_a UF_T_BOOL ne u_ct0 UF_T_BOOL
+    uf_fail_cur UF_ERR_UNSUP
+    ret 0
+  end
+  if eq u_fl 2
+    if or uf_lean_is_neg_lit u_ch or uf_is_signed_ty u_ct0 or eq u_ct0 UF_T_BOOL uf_is_float_ty u_ct0
+      uf_fail_cur UF_ERR_UNSUP
+      ret 0
+    end
+    if and ne u_ct0 UF_T_UNKNOWN ne u_ct0 UF_T_ULONG
+      uf_fail_cur UF_ERR_UNSUP
+      ret 0
+    end
+    if ne uf_lean_node_fw u_ch 0
+      uf_fail_cur UF_ERR_UNSUP
+      ret 0
+    end
+    if not uf_lean_nat_sat_sub u_ch
+      uf_fail_cur UF_ERR_UNSUP
+      ret 0
+    end
+  end
+  u_nd = uf_mk_node UF_N_CAST u_a u_ch u_fl
+  uf_set_nty u_nd u_a
+  uf_e_push_val u_nd
+  ret 1
 end
 
 fn uf_e_op_close_paren to ulong
@@ -6508,6 +7477,9 @@ fn uf_e_op_step to ulong
     uf_e_push_val uf_mk_cast u_a u_ch
     ret 1
   end
+  if and eq get uf_ls_flags 4 1 eq u_k UF_TK_COLON
+    ret uf_lean_ascribe
+  end
   u_op = uf_tok_binop get uf_st 11
   if eq u_op 0
     ret 3
@@ -6529,6 +7501,7 @@ fn uf_e_op_step to ulong
 end
 
 fn uf_parse_expr to ulong
+  put uf_py_pending 0 0
   put uf_esp 0 0
   put uf_eosp 0 0
   put uf_carg_sp 0 0
@@ -6574,6 +7547,10 @@ fn uf_parse_expr to ulong
   end
   if ne get uf_esp 0 1
     uf_fail_cur UF_ERR_SYNTAX
+    ret 0
+  end
+  if ne get uf_py_pending 0 0
+    uf_fail_cur_d UF_ERR_UNSUP uf_ed_py_shl
     ret 0
   end
   ret ulong get uf_eval_n 0
@@ -6766,6 +7743,22 @@ fn uf_emit_num u_tok ulong u_nty ulong to void
   end
 end
 
+note Use the same collision-free name for the function and its forward calls.
+fn uf_emit_fn_ident u_tok ulong to void
+  if uf_go_cast_name u_tok
+    u_fi = uf_fn_find u_tok
+    if ne u_fi 0
+      u_sh = ulong get uf_fnt_shadow sub u_fi 1
+      if ne u_sh 0
+        uf_os uf_s_gof
+        uf_ou64 sub u_sh 1
+        ret
+      end
+    end
+  end
+  uf_otok u_tok
+end
+
 fn uf_emit_call_name u_ftok ulong to void
   if eq get uf_ls_flags 3 1
     if uf_tok_eq u_ftok uf_kw_fmaf
@@ -6789,7 +7782,7 @@ fn uf_emit_call_name u_ftok ulong to void
       ret
     end
   end
-  uf_otok u_ftok
+  uf_emit_fn_ident u_ftok
 end
 
 fn uf_em_push u_nid ulong u_st ulong to void
@@ -7092,7 +8085,75 @@ fn uf_emit_bigint u_bi ulong to void
 end
 
 fn uf_emit_binop_hdr u_op ulong to void
+  if eq u_op UF_OP_PY_ROUNDTRIP
+    uf_os uf_fn_prtshift
+    ret
+  end
   u_lg = get uf_st 3
+  if eq u_op UF_OP_GSHL32
+    uf_os uf_gshl32
+    ret
+  end
+  if eq u_op UF_OP_GSHR32
+    uf_os uf_gshr32
+    ret
+  end
+  if eq u_op UF_OP_GSHL64
+    uf_os uf_gshl64
+    ret
+  end
+  if eq u_op UF_OP_GSHR64
+    uf_os uf_gshr64
+    ret
+  end
+  if eq u_op UF_OP_GSHL8
+    uf_os uf_gshl8
+    ret
+  end
+  if eq u_op UF_OP_GSHR8
+    uf_os uf_gshr8
+    ret
+  end
+  if eq u_op UF_OP_GSHL16
+    uf_os uf_gshl16
+    ret
+  end
+  if eq u_op UF_OP_GSHR16
+    uf_os uf_gshr16
+    ret
+  end
+  if eq u_op UF_OP_GL32S
+    uf_os uf_gl32s
+    ret
+  end
+  if eq u_op UF_OP_GR32S
+    uf_os uf_gr32s
+    ret
+  end
+  if eq u_op UF_OP_GL64S
+    uf_os uf_gl64s
+    ret
+  end
+  if eq u_op UF_OP_GR64S
+    uf_os uf_gr64s
+    ret
+  end
+  if eq u_op UF_OP_GL8S
+    uf_os uf_gl8s
+    ret
+  end
+  if eq u_op UF_OP_GR8S
+    uf_os uf_gr8s
+    ret
+  end
+  if eq u_op UF_OP_GL16S
+    uf_os uf_gl16s
+    ret
+  end
+  if eq u_op UF_OP_GR16S
+    uf_os uf_gr16s
+    ret
+  end
   if eq u_op UF_OP_FLOORDIV
     uf_os uf_fn_pfdiv
     ret
@@ -7256,6 +8317,70 @@ fn uf_emit_fw_op u_op ulong to bool
   end
   if eq u_op UF_OP_HI64N
     uf_os uf_s_ln_h64n
+    ret true
+  end
+  if eq u_op UF_OP_GI32D
+    uf_os uf_s_go_i32d
+    ret true
+  end
+  if eq u_op UF_OP_GI32R
+    uf_os uf_s_go_i32r
+    ret true
+  end
+  if eq u_op UF_OP_GI64D
+    uf_os uf_s_go_i64d
+    ret true
+  end
+  if eq u_op UF_OP_GI64R
+    uf_os uf_s_go_i64r
+    ret true
+  end
+  if eq u_op UF_OP_GI8A
+    uf_os uf_s_go_i8a
+    ret true
+  end
+  if eq u_op UF_OP_GI8S
+    uf_os uf_s_go_i8s
+    ret true
+  end
+  if eq u_op UF_OP_GI8M
+    uf_os uf_s_go_i8m
+    ret true
+  end
+  if eq u_op UF_OP_GI8D
+    uf_os uf_s_go_i8d
+    ret true
+  end
+  if eq u_op UF_OP_GI8R
+    uf_os uf_s_go_i8r
+    ret true
+  end
+  if eq u_op UF_OP_GI8N
+    uf_os uf_s_go_i8n
+    ret true
+  end
+  if eq u_op UF_OP_GI16A
+    uf_os uf_s_go_i16a
+    ret true
+  end
+  if eq u_op UF_OP_GI16S
+    uf_os uf_s_go_i16s
+    ret true
+  end
+  if eq u_op UF_OP_GI16M
+    uf_os uf_s_go_i16m
+    ret true
+  end
+  if eq u_op UF_OP_GI16D
+    uf_os uf_s_go_i16d
+    ret true
+  end
+  if eq u_op UF_OP_GI16R
+    uf_os uf_s_go_i16r
+    ret true
+  end
+  if eq u_op UF_OP_GI16N
+    uf_os uf_s_go_i16n
     ret true
   end
   ret false
@@ -7508,6 +8633,11 @@ fn uf_emit_expr u_root ulong to void
         uf_em_push u_b 0
       else
         uf_osp
+        note A negative signed count must trap, not wrap to a large unsigned count.
+        if or and ge u_a UF_OP_GSHL32 le u_a UF_OP_GSHR64 and ge u_a UF_OP_GSHL8 le u_a UF_OP_GR16S
+          uf_emit_type UF_T_ULONG
+          uf_osp
+        end
         uf_em_push u_c 0
       end
       continue
@@ -7808,6 +8938,11 @@ fn uf_hoist_one_cast u_nid ulong to void
     u_vid = uf_alloc_tmp uf_s_ut
     if not uf_ok
       ret
+    end
+    note A hoisted C literal has lost the enclosing type context.
+    if and eq get uf_st 3 UF_LANG_C and eq u_from UF_T_UNKNOWN uf_node_is_pos_lit u_ch
+      u_from = UF_T_INT
+      uf_set_nty u_ch u_from
     end
     uf_emit_ut_hdr u_vid
     uf_emit_expr u_ch
@@ -8614,6 +9749,107 @@ fn uf_hoist_lean_op u_id ulong to void
   put uf_nty u_id uchar u_ty
 end
 
+note Only an unwrapped expression over the two formal parameters qualifies.
+note A let, branch, conversion, swapped formal, or fixed-width type is a boundary.
+fn uf_lean_record_pow u_root ulong to void
+  if or ne get uf_st 14 2 ne get uf_st 6 UF_T_LONG
+    ret
+  end
+  if or ne get uf_fw_fn_ret 0 0 ne get uf_var_fw 0 0
+    ret
+  end
+  if or ne ulong get uf_var_ty 0 UF_T_LONG eq get uf_var_nat 1 0
+    ret
+  end
+  if or ne ulong get uf_nkind u_root UF_N_BINOP ne ulong get uf_na u_root UF_OP_POW
+    ret
+  end
+  u_base = ulong get uf_nb u_root
+  u_exp = ulong get uf_nc u_root
+  if or ne ulong get uf_nkind u_base UF_N_IDENT ne ulong get uf_nkind u_exp UF_N_IDENT
+    ret
+  end
+  if or ne get uf_nb u_base 1 ne get uf_nb u_exp 2
+    ret
+  end
+  u_f = uf_fn_find get uf_lean_def_name 0
+  if eq u_f 0
+    ret
+  end
+  put uf_fnt_pow sub u_f 1 1
+end
+
+note For mathematical Int and a natural exponent, a^e has the same sign as
+note sign(a)^e, including 0^0. Preserve the original exponentiation, its
+note argument order and its type checks. Scalar arithmetic remains checked.
+fn uf_lean_project_pow u_p ulong to void
+  if ne uf_node_ty u_p UF_T_LONG
+    ret
+  end
+  u_k = ulong get uf_nkind u_p
+  u_a = ulong get uf_na u_p
+  u_b = ulong get uf_nb u_p
+  u_base = u_b
+  if eq u_k UF_N_CALL
+    u_f = uf_fn_find u_a
+    if or eq u_f 0 ne get uf_nc u_p 2
+      ret
+    end
+    if eq get uf_fnt_pow sub u_f 1 0
+      ret
+    end
+    u_base = ulong get uf_args u_b
+  else
+    if or ne u_k UF_N_BINOP ne u_a UF_OP_POW
+      ret
+    end
+  end
+  if ne uf_lean_node_fw u_base 0
+    ret
+  end
+  if and ne uf_node_ty u_base UF_T_LONG not uf_lean_is_simple_const u_base
+    ret
+  end
+  u_x = uf_mk_node UF_N_POW_BASE_SIGN u_base 0 0
+  if not uf_ok
+    ret
+  end
+  uf_set_nty u_x UF_T_LONG
+  if eq u_k UF_N_CALL
+    put uf_args u_b uint u_x
+  else
+    put uf_nb u_p uint u_x
+  end
+end
+
+fn uf_lean_emit_sign u_id ulong u_base ulong to void
+  u_t = uf_alloc_tmp uf_s_ut
+  if not uf_ok
+    ret
+  end
+  uf_emit_ut_hdr u_t
+  uf_emit_lean_op_val u_base UF_T_LONG
+  uf_onl
+  uf_os uf_s_ln_ifgt0
+  uf_os uf_s_ut
+  uf_ou64 u_t
+  uf_os uf_s_ln_ne0
+  uf_emit_ut_hdr u_t
+  uf_os uf_s_long
+  uf_os uf_s_ln_1
+  uf_os uf_s_end
+  uf_os uf_s_ln_lt0
+  uf_os uf_s_ut
+  uf_ou64 u_t
+  uf_os uf_s_ln_ne0
+  uf_emit_ut_hdr u_t
+  uf_os uf_s_long
+  uf_os uf_s_ln_m1
+  uf_os uf_s_end
+  put uf_nkind u_id uchar UF_N_TMP
+  put uf_na u_id uint u_t
+end
+
 fn uf_hoist_casts u_root ulong to void
   put uf_hs_sp 0 0
   uf_hs_push u_root 0
@@ -8636,6 +9872,15 @@ fn uf_hoist_casts u_root ulong to void
     u_c = ulong get uf_nc u_id
     if eq u_k UF_N_CHAIN
       uf_hoist_chain_step u_id u_st u_v
+      continue
+    end
+    if eq u_k UF_N_POW_BASE_SIGN
+      if eq u_st 0
+        uf_hs_push u_id 1
+        uf_hs_push u_a 0
+      else
+        uf_lean_emit_sign u_id u_a
+      end
       continue
     end
     if eq u_k UF_N_CAST
@@ -8687,6 +9932,14 @@ fn uf_hoist_casts u_root ulong to void
         continue
       end
       if eq get uf_ls_flags 4 1
+        if and ge u_a UF_OP_EQ le u_a UF_OP_GE
+          if uf_lean_is_zero_lit u_c
+            uf_lean_project_pow u_b
+          end
+          if uf_lean_is_zero_lit u_b
+            uf_lean_project_pow u_c
+          end
+        end
         if or eq u_a UF_OP_DIV or eq u_a UF_OP_REM or eq u_a UF_OP_POW eq u_a UF_OP_NSUB
           if eq u_st 0
             uf_hs_push u_id 1
@@ -8935,6 +10188,7 @@ fn uf_blk_push u_k ulong u_var ulong u_sop ulong u_sn ulong to bool
   put uf_blk_snode u_sp uint u_sn
   put uf_blk_elif u_sp uchar 0
   put uf_blk_cid u_sp uint 0
+  put uf_blk_inclusive_end u_sp uint 0
   put uf_blk_term u_sp uchar 0
   put uf_blk_allterm u_sp uchar 2
   put uf_blk_cwrap u_sp uint 0
@@ -8973,7 +10227,12 @@ fn uf_emit_step_slot u_slot ulong u_var ulong u_sop ulong u_sn ulong to void
       uf_emit_assign_slot u_slot u_vty u_sn
       ret
     end
-    u_ln = uf_mk_node UF_N_IDENT u_var add u_slot 1 0
+    u_ln = ulong 0
+    if and eq get uf_st 3 UF_LANG_PYTHON ne ulong get uf_var_bi u_slot 0
+      u_ln = uf_mk_node UF_N_BIGINT sub ulong get uf_var_bi u_slot 1 0 0
+    else
+      u_ln = uf_mk_node UF_N_IDENT u_var add u_slot 1 0
+    end
     uf_set_nty u_ln u_vty
     u_bin = uf_build_binop u_sop u_ln u_sn
     if not uf_ok
@@ -8995,7 +10254,7 @@ fn uf_emit_step_slot u_slot ulong u_var ulong u_sop ulong u_sn ulong to void
     uf_onl
     ret
   end
-  if uf_is_narrow_int u_vty
+  if or uf_is_narrow_int u_vty and eq get uf_st 3 UF_LANG_GO eq u_vty UF_T_INT
     u_ln2 = uf_mk_node UF_N_IDENT u_var add u_slot 1 0
     uf_set_nty u_ln2 u_vty
     u_one = uf_mk_iconst 1 UF_T_INT
@@ -9026,6 +10285,19 @@ fn uf_emit_step_blk u_slot ulong to void
   u_cid = ulong get uf_blk_cid u_slot
   if ne u_cid 0
     u_id = sub u_cid 1
+    note Stop at the inclusive endpoint before the counter could overflow.
+    u_end = ulong get uf_blk_inclusive_end u_slot
+    if ne u_end 0
+      uf_os uf_s_if
+      uf_emit_op_word UF_OP_EQ
+      uf_osp
+      uf_emit_cnt_tmp u_id
+      uf_osp
+      uf_emit_rng_tmp sub u_end 1
+      uf_onl
+      uf_os uf_s_break
+      uf_os uf_s_end
+    end
     uf_os uf_s_uc
     uf_ou64 u_id
     uf_osp
@@ -9071,6 +10343,29 @@ fn uf_emit_assign_slot u_slot ulong u_vty ulong u_rhs ulong to void
     uf_fail_cur_d UF_ERR_UNSUP uf_ed_js_btype
     ret
   end
+  if eq get uf_st 3 UF_LANG_PYTHON
+    if and eq ulong get uf_nkind u_rhs UF_N_BIGINT not uf_bi_fits_i64 ulong get uf_na u_rhs
+      if gt get uf_blk_sp 0 1
+        uf_fail_cur_d UF_ERR_UNSUP uf_ed_py_ovf
+        ret
+      end
+      put uf_var_bi u_slot uint add ulong get uf_na u_rhs 1
+      uf_var_emit_slot u_slot
+      uf_osp
+      uf_oc 61
+      uf_osp
+      uf_os uf_s_long
+      uf_osp
+      uf_oc 48
+      uf_onl
+      ret
+    end
+    if and ne ulong get uf_var_bi u_slot 0 gt get uf_blk_sp 0 1
+      uf_fail_cur_d UF_ERR_UNSUP uf_ed_py_ovf
+      ret
+    end
+    put uf_var_bi u_slot uint 0
+  end
   u_e = u_rhs
   if uf_node_is_pos_lit u_rhs
     u_fit = true
@@ -9091,7 +10386,7 @@ fn uf_emit_assign_slot u_slot ulong u_vty ulong u_rhs ulong to void
       ret
     end
   end
-  if and ne u_vty UF_T_UNKNOWN and ne u_rt UF_T_UNKNOWN ne u_vty u_rt
+  if uf_value_needs_cast u_vty u_rt
     u_e = uf_mk_cast_imp u_vty u_e 1
   end
   uf_hoist_casts u_e
@@ -9131,7 +10426,7 @@ fn uf_emit_ret u_e ulong to void
     ret
   end
   u_r = u_e
-  if and ne u_ft UF_T_UNKNOWN and ne u_et UF_T_UNKNOWN ne u_ft u_et
+  if uf_value_needs_cast u_ft u_et
     u_r = uf_mk_cast_imp u_ft u_r 1
   end
   uf_hoist_casts u_r
@@ -9257,7 +10552,10 @@ end
 fn uf_parse_cond to ulong
   u_bs = get uf_ls_flags 0
   u_has_p = false
-  if and eq u_bs UF_BS_BRACES eq uf_peek UF_TK_LPAREN
+  note Rust and Go allow a grouped left operand at the start of a longer condition.
+  u_lang = get uf_st 3
+  u_group = or eq u_lang UF_LANG_RUST eq u_lang UF_LANG_GO
+  if and not u_group and eq u_bs UF_BS_BRACES eq uf_peek UF_TK_LPAREN
     u_ig = uf_take
     u_has_p = true
   end
@@ -10567,7 +11865,22 @@ fn uf_predecl_py_blk u_start ulong u_is_if bool to void
   end
 end
 
+fn uf_py_range_bi_hit u_var ulong to bool
+  if ne get uf_st 3 UF_LANG_PYTHON
+    ret false
+  end
+  u_bif = uf_var_find u_var
+  if eq u_bif 0
+    ret false
+  end
+  ret ne ulong get uf_var_bi sub u_bif 1 0
+end
+
 fn uf_emit_range_loop u_var ulong u_st ulong u_en ulong u_stp ulong u_nargs ulong to void
+  if uf_py_range_bi_hit u_var
+    uf_fail_cur_d UF_ERR_UNSUP uf_ed_py_ovf
+    ret
+  end
   uf_predecl_py_blk get uf_st 11 false
   u_sv = long 1
   if eq u_nargs 3
@@ -10629,6 +11942,107 @@ fn uf_emit_range_loop u_var ulong u_st ulong u_en ulong u_stp ulong u_nargs ulon
   end
   if ne and u_ctrl 1 0
     uf_enter_cwrap u_slot u_ctrl u_bidp
+  end
+end
+
+note Evaluate both bounds in the enclosing scope. Only the generated counter
+note advances, even if a body declaration shadows the immutable iteration value.
+note Negative literals are represented as long before contextual typing.
+note A typed bound fixes the iterator width. Two incompatible types are invalid.
+fn uf_rust_lit_fits_i32 u_nid ulong to bool
+  if ge u_nid len uf_nkind
+    ret false
+  end
+  if eq ulong get uf_nkind u_nid UF_N_ICONST
+    if ne ulong get uf_nb u_nid 0
+      ret le ulong get uf_na u_nid 2147483648
+    end
+    ret le ulong get uf_na u_nid 2147483647
+  end
+  ret uf_lean_lit_fits_i32 u_nid
+end
+
+fn uf_rust_range_ty u_st ulong u_en ulong to ulong
+  u_a = uf_node_ty u_st
+  u_b = uf_node_ty u_en
+  u_neg_a = uf_lean_is_neg_lit u_st
+  u_neg_b = uf_lean_is_neg_lit u_en
+  if u_neg_a
+    u_a = UF_T_UNKNOWN
+  end
+  if u_neg_b
+    u_b = UF_T_UNKNOWN
+  end
+  if eq u_a UF_T_UNKNOWN
+    u_a = u_b
+  end
+  if eq u_a UF_T_UNKNOWN
+    if and uf_rust_lit_fits_i32 u_st uf_rust_lit_fits_i32 u_en
+      ret UF_T_INT
+    end
+    if or u_neg_a u_neg_b
+      ret UF_T_LONG
+    end
+    ret UF_T_ULONG
+  end
+  if or not uf_is_int_ty u_a and ne u_b UF_T_UNKNOWN ne u_a u_b
+    uf_fail_cur UF_ERR_UNSUP
+    ret UF_T_UNKNOWN
+  end
+  if and or u_neg_a u_neg_b not uf_is_signed_ty u_a
+    uf_fail_cur UF_ERR_UNSUP
+    ret UF_T_UNKNOWN
+  end
+  ret u_a
+end
+
+fn uf_rust_range u_var ulong u_st ulong u_en ulong u_cmp ulong to void
+  u_cid = uf_alloc_tmp uf_s_uc
+  u_tid = uf_alloc_tmp uf_s_ur
+  if not uf_ok
+    ret
+  end
+  u_ty = uf_rust_range_ty u_st u_en
+  if not uf_ok
+    ret
+  end
+  uf_emit_tmp_assign true u_cid u_ty u_st
+  uf_emit_tmp_assign false u_tid u_ty u_en
+  if not uf_ok
+    ret
+  end
+  u_ctrl = uf_body_scan_ctrl
+  if not uf_open_block_hdr UF_BLK_FOR
+    ret
+  end
+  uf_scope_enter
+  u_vs = uf_var_decl u_var u_ty 0 false
+  if not uf_ok
+    ret
+  end
+  uf_os uf_s_while
+  uf_emit_op_word u_cmp
+  uf_osp
+  uf_emit_cnt_tmp u_cid
+  uf_osp
+  uf_emit_rng_tmp u_tid
+  uf_os uf_s_bound
+  uf_var_emit_slot u_vs
+  uf_osp
+  uf_oc 61
+  uf_osp
+  uf_emit_cnt_tmp u_cid
+  uf_onl
+  if not uf_blk_push UF_BLK_FOR u_var UF_OP_ADD 0
+    ret
+  end
+  u_slot = sub get uf_blk_sp 0 1
+  put uf_blk_cid u_slot uint add u_cid 1
+  if eq u_cmp UF_OP_LE
+    put uf_blk_inclusive_end u_slot uint add u_tid 1
+  end
+  if ne and u_ctrl 1 0
+    uf_enter_cwrap u_slot u_ctrl 0
   end
 end
 
@@ -10700,6 +12114,14 @@ fn uf_parse_for_range u_var ulong to void
     ret
   end
   u_dir = uf_can_direct_range u_var u_en false
+  if eq get uf_st 3 UF_LANG_RUST
+    note Preserve the canonical direct loop only for a fresh unmodified name.
+    if or eq u_cmp UF_OP_LE or not u_dir or uf_var_has_prior u_var ne uf_rust_range_ty u_st u_en UF_T_ULONG
+      uf_rust_range u_var u_st u_en u_cmp
+      ret
+    end
+    uf_scope_enter
+  end
   u_tid = ulong 0
   if not u_dir
     u_tid = uf_alloc_tmp uf_s_ur
@@ -10728,9 +12150,14 @@ fn uf_parse_for_range u_var ulong to void
   if not uf_open_block_hdr UF_BLK_FOR
     ret
   end
-  uf_scope_enter
+  if ne get uf_st 3 UF_LANG_RUST
+    uf_scope_enter
+  end
   if not uf_blk_push UF_BLK_FOR u_var UF_OP_ADD 0
     ret
+  end
+  if eq get uf_st 3 UF_LANG_RUST
+    put uf_blk_vslot sub get uf_blk_sp 0 1 uint uf_var_find u_var
   end
   if ne and u_ctrl 1 0
     uf_enter_cwrap sub get uf_blk_sp 0 1 u_ctrl 0
@@ -10972,6 +12399,10 @@ fn uf_parse_for_3clause u_has_p bool to void
     ret
   end
   uf_scope_enter
+  note Loop scope is pushed after parsing the initializer. Include its tokens.
+  if and u_is_decl eq get uf_st 3 UF_LANG_JS
+    put uf_js_start get uf_cur_scope 0 u_iv
+  end
   u_vsl = ulong 0
   if not u_is_decl
     u_exf = uf_var_find u_iv
@@ -11247,6 +12678,12 @@ fn uf_parse_var_decl u_explicit_ty ulong u_dkind ulong to void
       end
       if ne u_gt UF_T_UNKNOWN
         u_vty = u_gt
+      else
+        note Without an explicit type Go requires an initializer.
+        if ne uf_peek UF_TK_ASSIGN
+          uf_fail_cur UF_ERR_SYNTAX
+          ret
+        end
       end
     end
   end
@@ -11320,9 +12757,7 @@ fn uf_parse_var_decl u_explicit_ty ulong u_dkind ulong to void
     end
     uf_onl
   end
-  if eq uf_peek UF_TK_SEMI
-    uf_drop
-  end
+  uf_end_simple_stmt
 end
 
 fn uf_tok_is_zero u_idx ulong to bool
@@ -11962,9 +13397,7 @@ fn uf_parse_ident_stmt to void
         uf_set_var_nat u_v 1
       end
     end
-    if eq uf_peek UF_TK_SEMI
-      uf_drop
-    end
+    uf_end_simple_stmt
     ret
   end
   u_cop = uf_comp_op u_k
@@ -11988,7 +13421,12 @@ fn uf_parse_ident_stmt to void
       ret
     end
     u_vty = ulong get uf_var_ty u_sl
-    u_ln = uf_mk_node UF_N_IDENT u_v u_vf 0
+    u_ln = ulong 0
+    if and eq get uf_st 3 UF_LANG_PYTHON ne ulong get uf_var_bi u_sl 0
+      u_ln = uf_mk_node UF_N_BIGINT sub ulong get uf_var_bi u_sl 1 0 0
+    else
+      u_ln = uf_mk_node UF_N_IDENT u_v u_vf 0
+    end
     uf_set_nty u_ln u_vty
     u_bin = uf_build_binop u_cop u_ln u_e
     if not uf_ok
@@ -11996,9 +13434,7 @@ fn uf_parse_ident_stmt to void
     end
     uf_emit_assign_slot u_sl u_vty u_bin
     uf_lnz_clear u_v
-    if eq uf_peek UF_TK_SEMI
-      uf_drop
-    end
+    uf_end_simple_stmt
     ret
   end
   if or eq u_k UF_TK_PLUSPLUS eq u_k UF_TK_MINUSMINUS
@@ -12012,9 +13448,7 @@ fn uf_parse_ident_stmt to void
     end
     uf_drop
     uf_emit_step u_v u_cop 0
-    if eq uf_peek UF_TK_SEMI
-      uf_drop
-    end
+    uf_end_simple_stmt
     ret
   end
   if eq u_k UF_TK_COLON
@@ -12044,9 +13478,7 @@ fn uf_parse_ident_stmt to void
     uf_emit_assign_slot u_slc u_vty u_e
     uf_set_var_nat u_v u_vn2
     uf_lnz_clear u_v
-    if eq uf_peek UF_TK_SEMI
-      uf_drop
-    end
+    uf_end_simple_stmt
     ret
   end
   if eq u_k UF_TK_LPAREN
@@ -12061,9 +13493,7 @@ fn uf_parse_ident_stmt to void
     end
     uf_emit_expr u_e
     uf_onl
-    if eq uf_peek UF_TK_SEMI
-      uf_drop
-    end
+    uf_end_simple_stmt
     ret
   end
   if eq u_k UF_TK_LBRACK
@@ -12124,9 +13554,7 @@ fn uf_emit_loop_ctrl u_is_break bool to void
       end
     end
   end
-  if eq uf_peek UF_TK_SEMI
-    uf_drop
-  end
+  uf_end_simple_stmt
 end
 
 fn uf_close_if_blk u_top ulong u_ed ulong u_nat ulong u_dead ulong to bool
@@ -12511,9 +13939,7 @@ fn uf_parse_fn_stmt u_bs ulong to void
       ret
     end
     uf_emit_step u_v0 u_op0 0
-    if eq uf_peek UF_TK_SEMI
-      uf_drop
-    end
+    uf_end_simple_stmt
     ret
   end
   if ne u_k UF_TK_IDENT
@@ -12545,6 +13971,9 @@ fn uf_parse_fn_stmt u_bs ulong to void
   end
   if or uf_tok_ls_eq u_cur UF_LS_RET_KW uf_tok_eq u_cur uf_kw_return
     uf_drop
+    if eq get uf_st 3 UF_LANG_C
+      uf_skip_nl
+    end
     u_nk = uf_peek
     if or eq u_nk UF_TK_SEMI or eq u_nk UF_TK_NL or eq u_nk UF_TK_RBRACE eq u_nk UF_TK_DEDENT
       if ne get uf_st 6 UF_T_VOID
@@ -12562,9 +13991,7 @@ fn uf_parse_fn_stmt u_bs ulong to void
       end
       uf_emit_ret u_c
     end
-    if eq uf_peek UF_TK_SEMI
-      uf_drop
-    end
+    uf_end_simple_stmt
     if gt get uf_blk_sp 0 0
       u_ctop = sub get uf_blk_sp 0 1
       if eq ulong get uf_blk_term u_ctop 0
@@ -12850,9 +14277,13 @@ fn uf_parse_lean_def_body to void
       uf_lnz_try_push_cond u_c
       continue
     end
+    u_start = get uf_st 11
     u_e = uf_parse_expr
     if not uf_ok
       ret
+    end
+    if and eq u_start u_cur eq get uf_blk_sp 0 0
+      uf_lean_record_pow u_e
     end
     uf_emit_ret u_e
     while gt get uf_blk_sp 0 0 bound 132
@@ -13065,7 +14496,7 @@ fn uf_parse_fn_params u_allow_anon bool to ulong
       ret 0
     end
     uf_osp
-    uf_otok u_pt
+    uf_var_emit_slot u_psl
     uf_osp
     uf_emit_type u_ty
     u_pc = add u_pc 1
@@ -13383,10 +14814,11 @@ fn uf_prescan_sig u_fi ulong u_lp ulong u_is_main bool to void
   end
   put uf_fnt_ar u_fi uchar u_pc
   u_has_ann = false
+  u_keep_m = and eq get uf_ls_flags 4 0 and ne u_lg UF_LANG_PYTHON ne u_lg UF_LANG_JS
   if eq uf_peek UF_TK_ARROW
     uf_drop
     u_rt = uf_parse_type_span
-    if and not u_is_main ne u_rt UF_T_UNKNOWN
+    if and ne u_rt UF_T_UNKNOWN or not u_is_main and u_keep_m uf_is_int_ty u_rt
       put uf_fnt_ret u_fi uchar u_rt
     end
     u_has_ann = true
@@ -13394,7 +14826,7 @@ fn uf_prescan_sig u_fi ulong u_lp ulong u_is_main bool to void
     if or eq u_ts UF_TY_GO eq u_ts UF_TY_COLON
       u_rt = uf_parse_type_span
       if ne u_rt UF_T_UNKNOWN
-        if not u_is_main
+        if or not u_is_main and u_keep_m uf_is_int_ty u_rt
           put uf_fnt_ret u_fi uchar u_rt
         end
         u_has_ann = true
@@ -13522,7 +14954,7 @@ fn uf_prescan_c_at u_i ulong u_n ulong to ulong
     if lt add u_nx 1 u_n
       if and eq uf_tk u_nx UF_TK_IDENT eq uf_tk add u_nx 1 UF_TK_LPAREN
         u_ism = uf_tok_eq u_nx uf_s_main
-        if u_ism
+        if and u_ism not uf_is_int_ty u_rt
           u_rt = UF_T_INT
         end
         u_fi = uf_fn_add u_nx u_rt 0
@@ -13585,6 +15017,7 @@ fn uf_prescan_c_typedefs to void
 end
 
 fn uf_prescan_fns to void
+  put uf_rng_seq 0 0
   put uf_st 15 0
   u_n = get uf_st 10
   u_i = ulong 0
@@ -16510,6 +17943,7 @@ fn uf_emit_helpers to void
     end
     if ne and u_fl UF_HLP_PY_SHR 0
       uf_os uf_h_py_shr
+      uf_os uf_h_py_roundtrip
     end
     ret
   end
@@ -16615,7 +18049,8 @@ fn uf_parse_one_fn to void
     put uf_py_fn_st 0 0
   end
   uf_os uf_s_fn
-  uf_otok u_fname
+  uf_emit_fn_ident u_fname
+  u_has_ann = false
   if u_is_lean
     u_pc = uf_parse_lean_params
     if not uf_ok
@@ -16682,7 +18117,9 @@ fn uf_parse_one_fn to void
     end
   end
   if u_is_main
-    u_rty = UF_T_INT
+    if or or u_is_lean or eq u_lg UF_LANG_PYTHON eq u_lg UF_LANG_JS or not or u_has_ann eq u_ts UF_TY_C not uf_is_int_ty u_rty
+      u_rty = UF_T_INT
+    end
     put uf_st 7 1
   else
     put uf_st 7 0
@@ -16692,6 +18129,7 @@ fn uf_parse_one_fn to void
   uf_emit_type u_rty
   uf_onl
   if u_is_lean
+    put uf_lean_def_name 0 u_fname
     uf_parse_lean_def_body
   else
     if not uf_open_block_hdr UF_BLK_FN
@@ -16834,8 +18272,41 @@ fn uf_parse_top to void
     uf_fail UF_ERR_EMPTY 1
     ret
   end
-  if eq get uf_ls_flags 4 1
+  if or eq get uf_ls_flags 4 1 eq get uf_st 3 UF_LANG_GO
     uf_insert_lean_hlp
+  end
+  if ne and get uf_go_shifts 0 1 0
+    uf_insert_bytes_at4 uf_go_sh32
+  end
+  if ne and get uf_go_shifts 0 2 0
+    uf_insert_bytes_at4 uf_go_sh64
+  end
+  if ne and get uf_go_shifts 0 4 0
+    uf_insert_bytes_at4 uf_go_sh8
+  end
+  if ne and get uf_go_shifts 0 8 0
+    uf_insert_bytes_at4 uf_go_sh16
+  end
+  if ne and get uf_go_shifts 0 16 0
+    uf_insert_bytes_at4 uf_go_sh32s
+  end
+  if ne and get uf_go_shifts 0 32 0
+    uf_insert_bytes_at4 uf_go_sh64s
+  end
+  if ne and get uf_go_shifts 0 64 0
+    uf_insert_bytes_at4 uf_go_sh8s
+  end
+  if ne and get uf_go_shifts 0 128 0
+    uf_insert_bytes_at4 uf_go_sh16s
+  end
+  if ne and get uf_go_wrap 0 1 0
+    uf_insert_bytes_at4 uf_go_w3264
+  end
+  if ne and get uf_go_wrap 0 2 0
+    uf_insert_bytes_at4 uf_go_w8
+  end
+  if ne and get uf_go_wrap 0 4 0
+    uf_insert_bytes_at4 uf_go_w16
   end
 end
 
@@ -16871,6 +18342,8 @@ fn uf_reset_run to void
   put uf_fw_fn_ret 0 0
   put uf_last_fw 0 0
   put uf_lean_hlp 0 0
+  put uf_go_shifts 0 0
+  put uf_go_wrap 0 0
   put uf_thm_cnt 0 0
 end
 
