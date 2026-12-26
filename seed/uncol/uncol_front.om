@@ -1100,6 +1100,9 @@ fn uf_write_u u_fd int u_v ulong to void
   end
 end
 
+const UF_ERR_RFL ulong 24
+text uf_e_rfl "rfl equality false or outside supported Nat reduction\n"
+
 fn uf_write_err u_fd int to void
   u_w = write u_fd uf_e_pfx 0 len uf_e_pfx
   uf_write_u u_fd get uf_st 1
@@ -1107,6 +1110,10 @@ fn uf_write_err u_fd int to void
   u_code = get uf_st 0
   uf_write_u u_fd u_code
   u_w = write u_fd uf_e_col 0 len uf_e_col
+  if eq u_code UF_ERR_RFL
+    u_w = write u_fd uf_e_rfl 0 len uf_e_rfl
+    ret
+  end
   u_c = ulong 0
   u_s = ulong 0
   u_i = ulong 0
@@ -11942,6 +11949,61 @@ fn uf_emit_lean_thm_evp u_tname ulong u_lhs ulong u_rhs ulong u_is_rfl bool to v
   put uf_st 4 add get uf_st 4 1
 end
 
+note Conservative precheck for the Nat fragment printed by uf_emit_evp_expr.
+note 0..255 are numerals, 256..271 are the 16 bound variables. Never compare
+note two unrecognized terms as equal. Independent kernel replay remains required.
+const UF_RFL_UNKNOWN ulong 272
+
+fn uf_rfl_norm u_id ulong u_depth ulong to ulong
+  if or ge u_depth 64 ge u_id get uf_st 12
+    ret UF_RFL_UNKNOWN
+  end
+  u_kind = ulong get uf_nkind u_id
+  u_a = ulong get uf_na u_id
+  if eq u_kind UF_N_NUM
+    ret uf_parse_u64_tok u_a
+  end
+  if eq u_kind UF_N_IDENT
+    u_index = ulong 0
+    while lt u_index get uf_lp_cnt 0 bound 16
+      if uf_tok_same u_a ulong get uf_lp_tok u_index
+        ret add 256 u_index
+      end
+      u_index = add u_index 1
+    end
+    ret UF_RFL_UNKNOWN
+  end
+  if ne u_kind UF_N_BINOP
+    ret UF_RFL_UNKNOWN
+  end
+  if and ne u_a UF_OP_ADD ne u_a UF_OP_MUL
+    ret UF_RFL_UNKNOWN
+  end
+  u_left = uf_rfl_norm ulong get uf_nb u_id add u_depth 1
+  u_right = uf_rfl_norm ulong get uf_nc u_id add u_depth 1
+  if or eq u_left UF_RFL_UNKNOWN eq u_right UF_RFL_UNKNOWN
+    ret UF_RFL_UNKNOWN
+  end
+  note Both definitions recurse on the right argument.
+  if eq u_right 0
+    if eq u_a UF_OP_ADD
+      ret u_left
+    end
+    ret 0
+  end
+  if or gt u_left 255 gt u_right 255
+    ret UF_RFL_UNKNOWN
+  end
+  u_value = add u_left u_right
+  if eq u_a UF_OP_MUL
+    u_value = mul u_left u_right
+  end
+  if gt u_value 255
+    ret UF_RFL_UNKNOWN
+  end
+  ret u_value
+end
+
 fn uf_parse_one_lean_thm to void
   uf_drop
   if ne uf_peek UF_TK_IDENT
@@ -11992,6 +12054,17 @@ fn uf_parse_one_lean_thm to void
   if not or u_is_rfl u_is_alg
     uf_fail UF_ERR_UNSUP ulong get uf_tline u_tac
     ret
+  end
+  if u_is_rfl
+    u_left = uf_rfl_norm u_lhs 0
+    u_right = uf_rfl_norm u_rhs 0
+    if not uf_ok
+      ret
+    end
+    if or eq u_left UF_RFL_UNKNOWN ne u_left u_right
+      uf_fail UF_ERR_RFL ulong get uf_tline u_tac
+      ret
+    end
   end
   uf_emit_lean_thm_evp u_tname u_lhs u_rhs u_is_rfl
 end
