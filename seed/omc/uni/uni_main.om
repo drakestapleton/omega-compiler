@@ -7,7 +7,7 @@ note Overrides fn a_rdin to feed the active dispatch buffer into omc.om region 0
 note (including the 64-byte zero lookahead tail and region-0 arena finalizer),
 note overrides fn a_out to capture OSC IR v1 bytes in memory when emitting M4 targets
 note (zero-overhead passthrough to omc_a_out_orig when ut_st[0] == 0),
-note and defines fn main to run uc_parse + ud_run.
+note and defines fn main to admit only non-code operations until translation is proved.
 
 fn a_rdin to void
   if or ne get og_source 0 0 ne get ogv_state 0 0
@@ -135,13 +135,86 @@ fn ug_compat_cli to bool
   ret and compat or og_match n og_hxp og_match n og_hex
 end
 
+
+note No backend currently provides a checked source-to-final-bytes refinement witness.
+note Do not call ud_run or og_main here. Both can emit or execute code before returning.
+note Keep non-code operations explicit. New CLI modes default to refusal.
+text us_help "Compilation disabled pending checked source-to-target proofs. The following is the command reference.\n"
+text us_no_proof "omc: E_SEMANTICS_UNPROVEN: no checked source-to-target proof; compilation refused\n"
+
+fn us_refuse to int
+  u_w = write 2 us_no_proof 0 len us_no_proof
+  ret 78
+end
+
+fn us_noncode to int
+  u_mc = get uc_st 2
+  if eq u_mc UC_MOD_BUNDLE
+    ret ud_run_mod_bundle
+  end
+  if eq u_mc UC_MOD_KEY
+    ret ud_run_mod_key
+  end
+  if eq u_mc UC_MOD_SEAL
+    ret ud_run_mod_seal
+  end
+  if eq u_mc UC_MOD_VERIFY
+    ret ud_run_mod_verify
+  end
+  if ne u_mc UC_MOD_NONE
+    ret us_refuse
+  end
+  if ne get uc_st 39 0
+    if uapp_name_eq uapp_n_list
+      ret uapp_run_list
+    end
+    ret us_refuse
+  end
+  if ne get uc_st 38 0
+    ret ud_run_gpu_doctor
+  end
+  if ne get uc_st 41 0
+    ret ud_run_print_chips
+  end
+  if ne get uc_st 47 0
+    ret uu_run_print_langs
+  end
+  if ne get uc_st 33 0
+    ud_read_stdin
+    ret ud_run_disasm
+  end
+  if ne get uc_st 37 0
+    ud_read_stdin
+    ret ud_run_inspect_cubin
+  end
+  if eq get uc_st 1 UC_MODE_LEAN
+    if and eq get uc_st 0 UC_TGT_NONE eq get uc_st 45 0
+      if ne get uc_st 49 0
+        ud_read_stdin
+        ret uu_run
+      end
+    end
+  end
+  ret us_refuse
+end
+
 fn main to int
   if ug_compat_cli
-    ret og_main
+    if eq argcnt 2
+      u_len = argread 1 og_arg 0 4095
+      if gt u_len 0
+        if og_match ulong u_len og_help
+          ctWriteAll 1 us_help
+          ctWriteAll 1 og_usage
+          ret 0
+        end
+      end
+    end
+    ret us_refuse
   end
   u_rc = uc_parse
   if ne u_rc UC_OK
     ret int u_rc
   end
-  ret ud_run
+  ret us_noncode
 end
