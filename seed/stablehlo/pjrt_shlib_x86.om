@@ -1794,7 +1794,13 @@ fn write_u64_dec fd int v ulong to void
   k = write fd outb 0 n
 end
 
+text emit_no_proof "E_SEMANTICS_UNPROVEN: cannot publish unchecked machine code\n"
 fn main to int
+w_hold = write 2 emit_no_proof 0 len emit_no_proof
+ret 78
+end
+
+fn unchecked_emit to int
   ac = argcnt
   if lt ac 2
     w = write 2 t_usage 0 len t_usage
