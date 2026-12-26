@@ -2383,7 +2383,13 @@ callsyms
 calltext
 calldyn
 end
+text emit_no_proof "E_SEMANTICS_UNPROVEN: cannot publish unchecked machine code\n"
 fn main to int
+w_hold = write 2 emit_no_proof 0 len emit_no_proof
+ret 78
+end
+
+fn unchecked_emit to int
 if lt argcnt 2
 die e_usage 2
 end
