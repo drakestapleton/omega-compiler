@@ -1,3 +1,9 @@
+<p align="center"><picture><source media="(prefers-color-scheme: light)" srcset="media/hub/compiler-light.webp"><source media="(prefers-color-scheme: dark)" srcset="media/hub/compiler.webp"><img src="media/hub/compiler.webp" width="100%" alt="Compiler. Omega, written in Omegese. Lines 41704 to 41712 of omc.om write the first 64 bytes of a program, one line at a time."></picture></p>
+
+<p align="center"><picture><source media="(prefers-color-scheme: light)" srcset="media/hub/chain-light.webp"><source media="(prefers-color-scheme: dark)" srcset="media/hub/chain.webp"><img src="media/hub/chain.webp" width="100%" alt="Omega grows from a 408-byte seed through hex1, asm2 and om4 to omc, 13,811,944 bytes."></picture></p>
+
+<p align="center"><a href="https://github.com/drakestapleton">All my projects</a></p>
+
 # Omega compiler
 
 [![Omega compiler: 408 squares show the AArch64 seed in file order. The ELF header takes 64 bytes, the program header 56 and the code 288.](.agents/skills/omega-handbook/figures/header.svg)](seed/rung0/seed0.hex)
@@ -6,7 +12,7 @@
 
 Every square above is a byte of the [handwritten Linux AArch64 seed](seed/rung0/seed0.hex). The first four read `7f 45 4c 46`, the signature of an ELF file. The gold squares hold the 72 instructions that read the next stage of the build.
 
-`omc` compiles Omega source into native executables, WebAssembly, shader code and GPU instructions. You can build the compiler itself from the source in this repo, starting with that 408-byte seed or the [328-byte x86-64 seed](seed/substrate/m2_multi_isa/seed0_x86_64.hex).
+`omc` compiles Omegese source into native executables, WebAssembly, shader code and GPU instructions. You can build the compiler itself from the source in this repo, starting with that 408-byte seed or the [328-byte x86-64 seed](seed/substrate/m2_multi_isa/seed0_x86_64.hex).
 
 | Inside Omega 2.1.2 | Explore |
 | --- | --- |
@@ -323,7 +329,7 @@ These are historical results. Each applies to the workload and environment in it
 | [docs/SPARK-GPU-DRIVER.md](docs/SPARK-GPU-DRIVER.md) | DGX Spark Blackwell GPU driver and compiler architecture |
 | [gpu/spark/vfio/README.md](gpu/spark/vfio/README.md) | Direct VFIO / ARM SMMUv3 / GSP-RM driver suite |
 | [gpu/spark/LEGAL.md](gpu/spark/LEGAL.md) | Clean-room provenance, firmware policy, and trademark notice |
-| [docs/one_layer/OMEGESE.md](docs/one_layer/OMEGESE.md) | Omega language specification |
+| [docs/one_layer/OMEGESE.md](docs/one_layer/OMEGESE.md) | Omegese language specification |
 | [docs/PROMPT-KIT.md](docs/PROMPT-KIT.md) | CLI and coding-agent usage examples |
 | [apps/omega-diffusion/README.md](apps/omega-diffusion/README.md) | Standalone diffusion worker build and offline audit instructions |
 | [drakestapleton/omega-mv](https://github.com/drakestapleton/omega-mv) | Monorepo with extended benchmarks, proofs, compatibility matrix, and receipts |
